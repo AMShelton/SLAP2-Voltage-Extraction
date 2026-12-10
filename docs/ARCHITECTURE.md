@@ -9,7 +9,7 @@ Production code uses a conventional `src` layout under `src/slap2_voltage_extrac
 - `build_trial_table_slap2.py`: trial-table construction
 - `preview_motion_censor.py`: motion-censor diagnostics
 - `source_extraction/`: motion, baseline, and dF/F algorithms
-- `trace/`: trace and pixel extraction kernels
+- `trace/`: trace and pixel extraction kernels; `TraceStream` computes all ROIs of a recording in one pass over its files, `Trace`/`TracePixel` one ROI at a time (the reference the stream is tested against)
 - `io/`: HDF5 and TIFF utilities
 - `parameters/`: defaults, loading, and validation
 - `presets/`: indicator presets

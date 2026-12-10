@@ -197,8 +197,7 @@ class TestVoltage:
         assert path_summary["total_samples"] == 8
         np.testing.assert_array_equal(path_summary["trial_num_samples"], [8])
         np.testing.assert_array_equal(path_summary["trial_epoch"], [1])
-        np.testing.assert_array_equal(path_summary["in_memory_epoch_ids"], [1])
-        assert np.asarray(path_summary["fallback_epoch_ids"]).size == 0
+        np.testing.assert_array_equal(path_summary["epoch_ids"], [1])
         assert output_path.is_file()
 
         with h5py.File(output_path, "r") as handle:

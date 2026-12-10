@@ -111,3 +111,25 @@ def test_trace_equals_estimator_computed_from_reader_line_data(reader: object, r
 
     assert np.count_nonzero(reference) > 0
     np.testing.assert_allclose(result, reference, rtol=2e-4, atol=1e-3)
+
+
+def test_stream_equals_per_roi_kernel_on_real_recording(reader: object, rois: np.ndarray) -> None:
+    """Blocks of a few cycles, so the path for lines far from both ends is used as well."""
+
+    TraceStream = pytest.importorskip("slap2_voltage_extraction.trace").TraceStream
+    masks = rois[:, :, :6]
+    columns = []
+    for index in range(masks.shape[2]):
+        trace = Trace(reader, Z_IDX, 0)
+        trace.set_pixel_idxs(masks[:, :, index], masks[:, :, index])
+        columns.append(trace.process(WINDOW, EXPECTED_WINDOW)[0])
+    reference = np.stack(columns, axis=1)
+
+    stream = TraceStream(
+        reader, masks, Z_IDX, 0, WINDOW, EXPECTED_WINDOW,
+        block_bytes=9 * int(reader.header["bytesPerCycle"]),
+    )
+    result = np.concatenate([block for _, block in stream], axis=0)
+
+    assert np.count_nonzero(reference) > 0
+    np.testing.assert_allclose(result, reference, rtol=2e-5, atol=1e-3)

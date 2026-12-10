@@ -1,0 +1,295 @@
+"""Single-pass extraction of all integration-ROI traces of a recording.
+
+:class:`Trace` and :class:`TracePixel` compute one ROI at a time over the
+whole recording, reading each superpixel's samples separately. This module
+computes the same estimator for every ROI while reading each data file once,
+in blocks of cycles, so memory stays bounded and the files are read
+sequentially.
+
+For an ROI with superpixels ``p``, visited on fixed lines of every cycle::
+
+    trace(t) = sum_p share_p * (k * x_p)(t)
+               / (sum_p m_p(t) * (k * s_p)(t) + eps) * sum_p m_p(t)
+
+``k`` is the temporal kernel, ``x_p`` the superpixel's samples on the lines
+where it is visited (zero elsewhere), ``s_p`` the indicator of those lines,
+``m_p`` the mean of its samples in a centered window of
+``expected_window_width_lines``, and ``share_p`` the fraction of the
+superpixel's pixels that the ROI selects. This is the computation of
+:meth:`TracePixel.process`; results agree to single-precision rounding.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from .trace import Trace
+from .trace_pixel import _kernel
+
+_EPS = float(np.finfo(np.float32).eps)
+_SENTINEL = np.iinfo(np.int16).min
+_BLOCK_BYTES = 64 * 1024 * 1024
+
+
+def _centered(values: np.ndarray, kernel: np.ndarray, first: int, stop: int) -> np.ndarray:
+    """Samples ``[first, stop)`` of ``values`` convolved with a centered odd kernel, zero beyond the ends."""
+
+    reach = (kernel.size - 1) // 2
+    return np.convolve(values, kernel, mode="full")[reach + first : reach + stop]
+
+
+@dataclass
+class _RoiPlan:
+    """Where one ROI's samples lie in a cycle, and its fixed kernel terms."""
+
+    slots: np.ndarray  # positions in the stream's slot table
+    superpixel: np.ndarray  # row of each slot's superpixel
+    line: np.ndarray  # line of each slot within a cycle
+    share: np.ndarray  # (n_superpixels,) selected / total pixels
+    visits: np.ndarray  # (n_superpixels, lines_per_cycle) 1 where visited
+    visits_before: np.ndarray  # (n_superpixels, lines_per_cycle + 1) cumulative visits
+    occupancy: np.ndarray  # (n_superpixels, lines_per_cycle) kernel sum over visits
+    window_count: np.ndarray  # (n_superpixels, lines_per_cycle) visits in the expected window
+
+
+class TraceStream:
+    """Traces of several ROIs, computed block by block in one pass over the files.
+
+    Iterating yields ``(first_line, traces)``: the zero-based line of the
+    block's first sample and a ``(n_lines, n_rois)`` float32 array. Blocks are
+    consecutive and cover the recording.
+    """
+
+    def __init__(
+        self,
+        multi_data_files: object,
+        masks: np.ndarray,
+        z_idx: int,
+        ch_idx: int,
+        window_width_lines: int,
+        expected_window_width_lines: int,
+        *,
+        workers: int = 1,
+        block_bytes: int = _BLOCK_BYTES,
+    ) -> None:
+        header = multi_data_files.header  # type: ignore[attr-defined]
+        self.lines_per_cycle = int(header["linesPerCycle"])
+        self._first_bytes = int(header["firstCycleOffsetBytes"])
+        self._cycle_words = int(header["bytesPerCycle"]) // 2
+        self._files = [
+            Path(str(item.filename))
+            for item in multi_data_files.hDataFiles  # type: ignore[attr-defined]
+        ]
+        # MATLAB lineage: only complete cycles of a file are read.
+        self._file_cycles = np.asarray(
+            [
+                max(0, (path.stat().st_size - self._first_bytes) // (2 * self._cycle_words))
+                for path in self._files
+            ],
+            dtype=np.int64,
+        )
+        self.num_cycles = int(self._file_cycles.sum())
+        self.total_lines = self.num_cycles * self.lines_per_cycle
+        self.n_rois = int(masks.shape[2])
+        self._workers = max(1, int(workers))
+
+        self._kernel = _kernel(int(window_width_lines)).astype(np.float64)
+        self._reach = (self._kernel.size - 1) // 2
+        width = int(expected_window_width_lines)
+        # MATLAB lineage: conv(x, ones(width, 1), 'same') reaches floor(width / 2) lines ahead.
+        self._ahead = width // 2
+        self._behind = width - 1 - self._ahead
+        halo_lines = max(self._reach, self._ahead + 1, self._behind)
+        self._halo = -(-halo_lines // self.lines_per_cycle)
+        self._block_cycles = max(1, int(block_bytes) // (2 * self._cycle_words))
+
+        words: list[np.ndarray] = []
+        self._plans: list[_RoiPlan] = []
+        offset = 0
+        for index in range(self.n_rois):
+            trace = Trace(multi_data_files, z_idx, ch_idx)
+            trace.set_pixel_idxs(masks[:, :, index], masks[:, :, index])
+            plan, roi_words = self._plan(trace, offset)
+            self._plans.append(plan)
+            words.append(roi_words)
+            offset += roi_words.size
+        self._words = np.concatenate(words) if words else np.empty(0, dtype=np.int64)
+
+    def _plan(self, trace: Trace, offset: int) -> tuple[_RoiPlan, np.ndarray]:
+        pixels = trace.trace_pixels
+        lines_per_cycle = self.lines_per_cycle
+        superpixel = np.concatenate(
+            [np.full(pixel.line_idxs.size, row, dtype=np.int64) for row, pixel in enumerate(pixels)]
+            or [np.empty(0, dtype=np.int64)]
+        )
+        line = np.concatenate(
+            [pixel.line_idxs.astype(np.int64) for pixel in pixels] or [np.empty(0, dtype=np.int64)]
+        )
+        # MATLAB lineage: byte_offsets retain the reader's one-based int16 position.
+        words = np.concatenate(
+            [(pixel.byte_offsets.astype(np.int64) - 2) // 2 for pixel in pixels]
+            or [np.empty(0, dtype=np.int64)]
+        )
+        visits = np.zeros((len(pixels), lines_per_cycle), dtype=np.float64)
+        visits[superpixel, line] = 1
+        visits_before = np.concatenate(
+            (np.zeros((len(pixels), 1)), np.cumsum(visits, axis=1)), axis=1
+        )
+        # Kernel sum and window count for lines far from both ends of the recording.
+        cycles = 2 * (-(-self._reach // lines_per_cycle)) + 3
+        tiled = np.tile(visits, (1, cycles))
+        middle = (cycles // 2) * lines_per_cycle
+        occupancy = (
+            np.stack(
+                [_centered(row, self._kernel, middle, middle + lines_per_cycle) for row in tiled]
+            )
+            if len(pixels)
+            else np.zeros((0, lines_per_cycle))
+        )
+        shift = (-(-self._behind // lines_per_cycle) + 1) * lines_per_cycle
+        phase = np.arange(lines_per_cycle, dtype=np.int64) + shift
+        window_count = self._visits_before(visits_before, phase + self._ahead + 1) - self._visits_before(
+            visits_before, phase - self._behind
+        )
+        share = np.asarray(
+            [float(pixel.super_pixel_num_pixels_selected / pixel.super_pixel_num_pixels) for pixel in pixels],
+            dtype=np.float64,
+        )
+        plan = _RoiPlan(
+            slots=offset + np.arange(words.size, dtype=np.int64),
+            superpixel=superpixel,
+            line=line,
+            share=share,
+            visits=visits,
+            visits_before=visits_before,
+            occupancy=occupancy,
+            window_count=window_count,
+        )
+        return plan, words
+
+    def _visits_before(self, visits_before: np.ndarray, position: np.ndarray) -> np.ndarray:
+        """Visits of each superpixel on lines before ``position`` (lines numbered from zero)."""
+
+        per_cycle = visits_before[:, -1:]
+        return per_cycle * (position // self.lines_per_cycle)[None, :] + visits_before[
+            :, position % self.lines_per_cycle
+        ]
+
+    def _read(self, first_cycle: int, stop_cycle: int) -> np.ndarray:
+        """Samples of every slot for cycles ``[first_cycle, stop_cycle)``: ``(slots, cycles)``."""
+
+        out = np.empty((self._words.size, stop_cycle - first_cycle), dtype=np.float32)
+        ends = np.cumsum(self._file_cycles)
+        starts = ends - self._file_cycles
+        for path, start, end in zip(self._files, starts, ends, strict=True):
+            lo, hi = max(first_cycle, int(start)), min(stop_cycle, int(end))
+            if lo >= hi:
+                continue
+            block = np.fromfile(
+                path,
+                dtype="<i2",
+                count=(hi - lo) * self._cycle_words,
+                offset=self._first_bytes + (lo - int(start)) * 2 * self._cycle_words,
+            ).reshape(hi - lo, self._cycle_words)
+            values = block[:, self._words]
+            # MATLAB lineage: int16 minimum is the acquisition sentinel and maps to zero.
+            values[values == _SENTINEL] = 0
+            out[:, lo - first_cycle : hi - first_cycle] = values.T
+        return out
+
+    def _roi_block(
+        self, plan: _RoiPlan, samples: np.ndarray, loaded: tuple[int, int], core: tuple[int, int]
+    ) -> np.ndarray:
+        lines_per_cycle = self.lines_per_cycle
+        n_superpixels = plan.share.size
+        cycles = loaded[1] - loaded[0]
+        n_core = (core[1] - core[0]) * lines_per_cycle
+        if not n_superpixels:
+            return np.zeros(n_core, dtype=np.float32)
+        dense = np.zeros((n_superpixels, cycles, lines_per_cycle), dtype=np.float32)
+        dense[plan.superpixel, :, plan.line] = samples[plan.slots]
+        dense = dense.reshape(n_superpixels, cycles * lines_per_cycle)
+        first = (core[0] - loaded[0]) * lines_per_cycle
+        stop = first + n_core
+
+        weighted = _centered(plan.share @ dense, self._kernel, first, stop)
+        cumulative = np.zeros((n_superpixels, dense.shape[1] + 1), dtype=np.float64)
+        np.cumsum(dense, axis=1, dtype=np.float64, out=cumulative[:, 1:])
+
+        origin = loaded[0] * lines_per_cycle
+        line = origin + np.arange(first, stop, dtype=np.int64)
+        interior = line[0] >= max(self._behind, self._reach) and line[-1] + max(
+            self._ahead + 1, self._reach
+        ) <= self.total_lines - 1
+        if interior:
+            window_sum = (
+                cumulative[:, first + self._ahead + 1 : stop + self._ahead + 1]
+                - cumulative[:, first - self._behind : stop - self._behind]
+            )
+            shape = (n_superpixels, core[1] - core[0], lines_per_cycle)
+            expected = (window_sum.reshape(shape) / (plan.window_count[:, None, :] + _EPS)).reshape(
+                n_superpixels, n_core
+            )
+            sum_expected_weighted = (
+                (expected.reshape(shape) * plan.occupancy[:, None, :]).sum(axis=0).reshape(n_core)
+            )
+        else:
+            upper = np.minimum(line + self._ahead + 1, self.total_lines)
+            lower = np.maximum(line - self._behind, 0)
+            window_sum = cumulative[:, upper - origin] - cumulative[:, lower - origin]
+            count = self._visits_before(plan.visits_before, upper) - self._visits_before(
+                plan.visits_before, lower
+            )
+            expected = window_sum / (count + _EPS)
+            occupancy = np.stack(
+                [_centered(np.tile(row, cycles), self._kernel, first, stop) for row in plan.visits]
+            )
+            sum_expected_weighted = (expected * occupancy).sum(axis=0)
+        sum_expected = expected.sum(axis=0)
+        return np.asarray(
+            weighted / (sum_expected_weighted + _EPS) * sum_expected, dtype=np.float32
+        )
+
+    def __iter__(self) -> Iterator[tuple[int, np.ndarray]]:
+        loaded_first = 0
+        loaded: np.ndarray | None = None
+        executor = ThreadPoolExecutor(self._workers) if self._workers > 1 and self.n_rois > 1 else None
+        try:
+            for core_first in range(0, self.num_cycles, self._block_cycles):
+                core_stop = min(self.num_cycles, core_first + self._block_cycles)
+                first = max(0, core_first - self._halo)
+                stop = min(self.num_cycles, core_stop + self._halo)
+                if loaded is None:
+                    loaded = self._read(first, stop)
+                else:
+                    kept = loaded[:, first - loaded_first :]
+                    loaded = np.concatenate(
+                        (kept, self._read(loaded_first + loaded.shape[1], stop)), axis=1
+                    )
+                loaded_first = first
+                arguments = (loaded, (first, stop), (core_first, core_stop))
+                if executor is None:
+                    columns: Sequence[np.ndarray] = [
+                        self._roi_block(plan, *arguments) for plan in self._plans
+                    ]
+                else:
+                    columns = list(
+                        executor.map(lambda plan: self._roi_block(plan, *arguments), self._plans)
+                    )
+                block = (
+                    np.stack(columns, axis=1)
+                    if columns
+                    else np.zeros(((core_stop - core_first) * self.lines_per_cycle, 0), np.float32)
+                )
+                yield core_first * self.lines_per_cycle, block
+        finally:
+            if executor is not None:
+                executor.shutdown(wait=True)
+
+
+__all__ = ["TraceStream"]

@@ -27,8 +27,10 @@ def _voltage_defaults() -> dict[str, object]:
         "f0_percentile": 50,
         "f0_bin_s": 5,
         "f0_smooth_s": 180,
+        # use_parallel / n_workers: threads that compute ROIs within each block of cycles.
         "use_parallel": True,
         "n_workers": 4,
+        # Unused since extraction reads each file once for all ROIs; kept so existing presets load.
         "max_concurrent_rois": 2,
         "precision": "single",
         "output_dir": "",
