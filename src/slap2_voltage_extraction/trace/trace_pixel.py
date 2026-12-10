@@ -25,13 +25,14 @@ def _same_convolution(values: np.ndarray, kernel: np.ndarray) -> np.ndarray:
 def _same_boxcar_sum(values: np.ndarray, width: int) -> np.ndarray:
     """Sum of ``values`` in a centered window of ``width``, zero beyond the ends.
 
-    Equals ``_same_convolution(values, ones(width))`` and is computed from one
-    cumulative sum, so the cost does not grow with ``width``.
+    Computed from one cumulative sum, so the cost does not grow with ``width``.
     """
 
     n = values.size
     cumulative = np.concatenate(([0.0], np.cumsum(values, dtype=np.float64)))
-    start = (width - 1) // 2
+    # MATLAB lineage: conv(x, ones(width, 1), 'same') takes the centre of the full
+    # convolution from floor(width / 2); an even window reaches one line further ahead.
+    start = width // 2
     positions = np.arange(n, dtype=np.int64) + start
     upper = np.minimum(positions + 1, n)
     lower = np.clip(positions - width + 1, 0, n)

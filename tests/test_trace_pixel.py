@@ -43,6 +43,22 @@ def loaded_pixel(value: np.float32, spatial_weight: np.float32) -> object:
     )
 
 
+@pytest.mark.parametrize(
+    ("width", "expected"),
+    [
+        # conv([1 2 4 8 16 32], ones(1, width), 'same') in MATLAB
+        (3, [3, 7, 14, 28, 56, 48]),
+        (4, [7, 15, 30, 60, 56, 48]),
+    ],
+)
+def test_boxcar_window_alignment_matches_matlab_same_convolution(
+    width: int, expected: list[int]
+) -> None:
+    values = np.asarray([1, 2, 4, 8, 16, 32], dtype=np.float32)
+
+    np.testing.assert_array_equal(trace_module.trace_pixel._same_boxcar_sum(values, width), expected)
+
+
 class TestTracePixel:
     def test_load_reads_offsets_across_cycles_and_files(self, write_int16) -> None:
         file_a = write_int16(
