@@ -89,6 +89,23 @@ class FakeMultiDataFiles:
         self.close()
 
 
+@pytest.mark.parametrize(
+    ("fast_zs", "z_idx", "expected"),
+    [
+        ([12.5], 0, 12.5),
+        # slap2_utils lists a placeholder before the planes of old-format metadata.
+        ([-10203, -65.125], 0, -65.125),
+        ([-10203, 229.0, 231.0], 1, 231.0),
+    ],
+)
+def test_resolve_z_depth_skips_the_reader_placeholder(
+    fast_zs: list[float], z_idx: int, expected: float
+) -> None:
+    reader = type("Reader", (), {"hDataFiles": [DataFile("a.dat", np.asarray(fast_zs), [])]})()
+
+    assert voltage_module.resolve_z_depth(reader, z_idx) == expected
+
+
 def params(output_dir: Path, **overrides: object) -> dict[str, object]:
     values: dict[str, object] = {
         "output_dir": str(output_dir),

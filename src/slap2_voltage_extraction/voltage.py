@@ -327,13 +327,19 @@ def resolve_sample_rate_hz(multi_data_files: object) -> float:
     return rate
 
 
-def resolve_z_depth(multi_data_files: object) -> float:
+_FAST_Z_PLACEHOLDER = -10203.0
+
+
+def resolve_z_depth(multi_data_files: object, z_idx: int = 0) -> float:
     values = multi_data_files.hDataFiles[0].fastZs  # type: ignore[attr-defined]
     if values is None or not np.asarray(values).size:
         metadata = multi_data_files.metaData  # type: ignore[attr-defined]
         values = metadata.AcquisitionContainer.ParsePlan.get("zs", [])
     array = np.asarray(values, dtype=np.float64).reshape(-1)
-    return float(array[0]) if array.size else float("nan")
+    # slap2_utils puts a placeholder before the planes of old-format metadata.
+    if array.size and array[0] == _FAST_Z_PLACEHOLDER:
+        array = array[1:]
+    return float(array[z_idx]) if 0 <= z_idx < array.size else float("nan")
 
 
 def get_geometry_meta(multi_data_files: object) -> dict[str, Any]:
@@ -964,7 +970,7 @@ def voltage(
                 first_mdf, int(params["z_idx"]), int(params["ch_idx"])
             )
             sample_rate_hz = resolve_sample_rate_hz(first_mdf)
-            z_depth = resolve_z_depth(first_mdf)
+            z_depth = resolve_z_depth(first_mdf, int(params["z_idx"]))
             canonical_meta = get_geometry_meta(first_mdf)
             timing["metadata_s"] += time.perf_counter() - metadata_started
             n_rois = masks.shape[2]
