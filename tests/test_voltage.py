@@ -66,7 +66,8 @@ class FakeMultiDataFiles:
             "linesPerCycle": 8,
         }
         self.lineSuperPixelIDs = [np.asarray([5], dtype=np.uint32) for _ in range(8)]
-        self.lineFastZIdxs = np.zeros(8, dtype=np.int64)
+        # slap2_utils convention: one-based plane number of each line, 0 for none.
+        self.lineFastZIdxs = np.ones(8, dtype=np.int64)
         # Public positions use the established one-based int16 sample contract.
         self.lineDataStartIdxs = np.arange(1, 9, dtype=np.int64)
         replacement = 1 if "no_voltage" in path.name.lower() else 5

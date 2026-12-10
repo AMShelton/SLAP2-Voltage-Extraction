@@ -57,7 +57,9 @@ class Trace:
             array = array.T
         if array.shape != (rows, columns):
             raise AssertionError(f"Map must have shape ({rows}, {columns})")
-        indices = np.flatnonzero(array.reshape(-1, order="C"))
+        # MATLAB lineage: find() numbers the [dmdPixelsPerRow, dmdPixelsPerColumn] map in
+        # column-major order, which is the row-major DMD pixel index of the parse plan.
+        indices = np.flatnonzero(array.reshape(-1, order="F"))
         if integration:
             indices += array.size
         return indices.astype(np.uint32)
@@ -131,7 +133,9 @@ class Trace:
         line_fast_z_idxs = self.multi_data_files.lineFastZIdxs  # type: ignore[attr-defined]
         line_data_start_idxs = self.multi_data_files.lineDataStartIdxs  # type: ignore[attr-defined]
         for line_index, line_ids in enumerate(line_super_pixel_ids):
-            if int(line_fast_z_idxs[line_index]) != self.z_idx:
+            # Reader contract: lineFastZIdxs holds one-based plane numbers (0: no single plane),
+            # while z_idx is the zero-based position of the plane in zPixelReplacementMaps.
+            if int(line_fast_z_idxs[line_index]) != self.z_idx + 1:
                 continue
             ids = np.asarray(line_ids, dtype=np.uint32).reshape(-1)
             for super_id in super_ids:
