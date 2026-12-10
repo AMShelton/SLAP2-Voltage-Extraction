@@ -2,7 +2,7 @@
 
 ## Package layout
 
-Production code uses a conventional `src` layout under `src/slap2_voltage_extraction/`.
+Production code uses a conventional `src` layout under `src/voltex/`.
 
 - `voltage.py`: main extraction engine
 - `process_voltage.py`: trial-table and extraction orchestration

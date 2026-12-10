@@ -16,8 +16,8 @@ import numpy as np
 import pytest
 
 slap2_utils = pytest.importorskip("slap2_utils")
-voltage_module = pytest.importorskip("slap2_voltage_extraction.voltage")
-Trace = pytest.importorskip("slap2_voltage_extraction.trace").Trace
+voltage_module = pytest.importorskip("voltex.voltage")
+Trace = pytest.importorskip("voltex.trace").Trace
 
 EXAMPLE = Path(slap2_utils.__file__).parent / "examples" / "3DExampleScan.dat"
 pytestmark = pytest.mark.skipif(
@@ -116,7 +116,7 @@ def test_trace_equals_estimator_computed_from_reader_line_data(reader: object, r
 def test_stream_equals_per_roi_kernel_on_real_recording(reader: object, rois: np.ndarray) -> None:
     """Blocks of a few cycles, so the path for lines far from both ends is used as well."""
 
-    TraceStream = pytest.importorskip("slap2_voltage_extraction.trace").TraceStream
+    TraceStream = pytest.importorskip("voltex.trace").TraceStream
     masks = rois[:, :, :6]
     columns = []
     for index in range(masks.shape[2]):

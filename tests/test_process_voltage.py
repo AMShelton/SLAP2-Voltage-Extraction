@@ -6,10 +6,10 @@ import importlib
 
 import pytest
 
-from slap2_voltage_extraction.process_voltage import process_voltage
+from voltex.process_voltage import process_voltage
 
 process_voltage_module = importlib.import_module(
-    "slap2_voltage_extraction.process_voltage"
+    "voltex.process_voltage"
 )
 
 

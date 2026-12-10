@@ -17,8 +17,8 @@ import time
 import h5py
 import numpy as np
 
-from slap2_voltage_extraction import voltage
-from slap2_voltage_extraction.parameters.set_params import set_params
+from voltex import voltage
+from voltex.parameters.set_params import set_params
 
 CHUNK_SAMPLES = 2_000_000
 PARAM_NAMES = {

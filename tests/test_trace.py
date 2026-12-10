@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 trace_module = pytest.importorskip(
-    "slap2_voltage_extraction.trace",
+    "voltex.trace",
     reason="Python Trace/TracePixel translation has not been implemented yet",
 )
 Trace = trace_module.Trace

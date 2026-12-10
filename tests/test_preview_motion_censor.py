@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from slap2_voltage_extraction.preview_motion_censor import preview_motion_censor
+from voltex.preview_motion_censor import preview_motion_censor
 
 
 class FakeMotionReader:

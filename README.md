@@ -1,6 +1,6 @@
-# SLAP2 Voltage Extraction
+# VoltEX
 
-SLAP2 Voltage Extraction is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `VoltageSummary.h5`.
+VoltEX (formerly SLAP2 Voltage Extraction) is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `VoltageSummary.h5`.
 
 Image motion correction is outside this package's scope. Optional motion censoring uses recorded online offsets to mark samples acquired while correction was off target and sets their `f0` and `dff` values to NaN.
 
@@ -25,7 +25,7 @@ The low-level SLAP2 binary reader is provided by the `slap2-utils` dependency. P
 ## Python API
 
 ```python
-from slap2_voltage_extraction import process_voltage, voltage
+from voltex import process_voltage, voltage
 
 summary = voltage("/path/to/trial_table.h5", params)
 
@@ -46,7 +46,7 @@ The package root exposes:
 - `preview_motion_censor`
 - `FORMAT_VERSION`
 
-Supporting functionality is organized under `slap2_voltage_extraction.io`, `motion`, `parameters`, `presets`, `source_extraction`, and `trace`.
+Supporting functionality is organized under `voltex.io`, `motion`, `parameters`, `presets`, `source_extraction`, and `trace`.
 
 ## Data conventions
 

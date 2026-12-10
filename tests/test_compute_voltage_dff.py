@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 normalization = pytest.importorskip(
-    "slap2_voltage_extraction.source_extraction.compute_voltage_dff"
+    "voltex.source_extraction.compute_voltage_dff"
 )
 compute_voltage_dff = normalization.compute_voltage_dff
 

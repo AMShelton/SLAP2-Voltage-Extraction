@@ -1201,37 +1201,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "slap2-voltage-extraction"
-version = "0.1.0"
-source = { editable = "." }
-dependencies = [
-    { name = "h5py" },
-    { name = "numpy" },
-    { name = "pillow" },
-    { name = "scipy" },
-    { name = "slap2-utils" },
-    { name = "tifffile" },
-]
-
-[package.dev-dependencies]
-dev = [
-    { name = "pytest" },
-]
-
-[package.metadata]
-requires-dist = [
-    { name = "h5py", specifier = ">=3.12" },
-    { name = "numpy", specifier = ">=2.0" },
-    { name = "pillow", specifier = ">=11.0" },
-    { name = "scipy", specifier = ">=1.14" },
-    { name = "slap2-utils", git = "https://github.com/rcpeene/SLAP2_Utils.git?rev=15f9735" },
-    { name = "tifffile", specifier = ">=2024.9.20" },
-]
-
-[package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8.3" }]
-
-[[package]]
 name = "stack-data"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1339,6 +1308,37 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/1d/c6/e47af706105df2d17450d581ffe84523f39bf4908f9f6296645af10557fd/vispy-0.17.0-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d8669334b74b7728d665de156b34c9e12e04fd55f1b78545bc96b27dfbdf0190", size = 4020302, upload-time = "2026-09-08T13:09:14.414Z" },
     { url = "https://files.pythonhosted.org/packages/8d/cb/4c38da5ca20f848658fa6e5b8a28ab17f487d10ee7c9af128d5269cf34bf/vispy-0.17.0-cp314-cp314t-win_amd64.whl", hash = "sha256:81b9014de8c16867368c937210b0cd372d2b07a9a631603c98db457f5f52af77", size = 1869734, upload-time = "2026-09-08T13:09:15.714Z" },
 ]
+
+[[package]]
+name = "voltex"
+version = "0.1.0"
+source = { editable = "." }
+dependencies = [
+    { name = "h5py" },
+    { name = "numpy" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "slap2-utils" },
+    { name = "tifffile" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "pytest" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "h5py", specifier = ">=3.12" },
+    { name = "numpy", specifier = ">=2.0" },
+    { name = "pillow", specifier = ">=11.0" },
+    { name = "scipy", specifier = ">=1.14" },
+    { name = "slap2-utils", git = "https://github.com/rcpeene/SLAP2_Utils.git?rev=15f9735" },
+    { name = "tifffile", specifier = ">=2024.9.20" },
+]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest", specifier = ">=8.3" }]
 
 [[package]]
 name = "wcwidth"

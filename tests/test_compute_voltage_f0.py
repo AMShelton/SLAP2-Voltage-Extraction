@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 baseline = pytest.importorskip(
-    "slap2_voltage_extraction.source_extraction.compute_voltage_f0"
+    "voltex.source_extraction.compute_voltage_f0"
 )
 compute_voltage_f0 = baseline.compute_voltage_f0
 

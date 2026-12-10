@@ -1,6 +1,6 @@
 # Python unit tests
 
-This suite validates the installable `slap2_voltage_extraction` package.
+This suite validates the installable `voltex` package.
 
 ## Contract policy
 
@@ -13,7 +13,7 @@ This suite validates the installable `slap2_voltage_extraction` package.
 
 ## Package API under test
 
-Primary entry points are imported from `slap2_voltage_extraction`:
+Primary entry points are imported from `voltex`:
 
 - `voltage`
 - `process_voltage`
@@ -22,12 +22,12 @@ Primary entry points are imported from `slap2_voltage_extraction`:
 
 Supporting APIs are imported from package submodules:
 
-- `slap2_voltage_extraction.source_extraction`
-- `slap2_voltage_extraction.parameters`
-- `slap2_voltage_extraction.io`
-- `slap2_voltage_extraction.motion`
-- `slap2_voltage_extraction.trace`
-- `slap2_voltage_extraction.presets`
+- `voltex.source_extraction`
+- `voltex.parameters`
+- `voltex.io`
+- `voltex.motion`
+- `voltex.trace`
+- `voltex.presets`
 
 Tests use dependency injection and Python-native synthetic readers.
 

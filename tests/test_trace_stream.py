@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-trace_module = pytest.importorskip("slap2_voltage_extraction.trace")
+trace_module = pytest.importorskip("voltex.trace")
 Trace = trace_module.Trace
 TraceStream = trace_module.TraceStream
 

@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 trial_table = pytest.importorskip(
-    "slap2_voltage_extraction.build_trial_table_slap2",
+    "voltex.build_trial_table_slap2",
     reason="Python trial-table translation has not been implemented yet",
 )
 build_trial_table_slap2 = trial_table.build_trial_table_slap2
@@ -376,7 +376,7 @@ class TestBuildTrialTableSlap2:
         self, roots: tuple[Path, Path], readers: tuple[FakeDataReader, FakeTiffReader]
     ) -> None:
         hdf5 = pytest.importorskip(
-            "slap2_voltage_extraction.io",
+            "voltex.io",
             reason="Python HDF5 translation has not been implemented yet",
         )
         data_root, save_dir = roots

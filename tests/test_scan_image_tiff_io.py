@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 tiff_io = pytest.importorskip(
-    "slap2_voltage_extraction.io",
+    "voltex.io",
     reason="Python ScanImage TIFF I/O translation has not been implemented yet",
 )
 ScanImageTiffReader = tiff_io.ScanImageTiffReader

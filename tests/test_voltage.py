@@ -8,8 +8,8 @@ import h5py
 import numpy as np
 import pytest
 
-voltage_module = pytest.importorskip("slap2_voltage_extraction.voltage")
-hdf5_module = pytest.importorskip("slap2_voltage_extraction.io")
+voltage_module = pytest.importorskip("voltex.voltage")
+hdf5_module = pytest.importorskip("voltex.io")
 voltage = voltage_module.voltage
 FORMAT_VERSION = voltage_module.FORMAT_VERSION
 save_struct_to_h5 = hdf5_module.save_struct_to_h5

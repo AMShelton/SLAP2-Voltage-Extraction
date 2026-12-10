@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 motion = pytest.importorskip(
-    "slap2_voltage_extraction.source_extraction",
+    "voltex.source_extraction",
     reason="Python motion-censor translation has not been implemented yet",
 )
 
@@ -38,7 +38,7 @@ def test_defaults_validate() -> None:
 
 def test_set_params_exposes_motion_fields() -> None:
     parameters = pytest.importorskip(
-        "slap2_voltage_extraction.parameters.set_params",
+        "voltex.parameters.set_params",
         reason="Python parameter translation has not been implemented yet",
     )
     set_params = parameters.set_params
@@ -137,13 +137,13 @@ def test_expand_rejects_bad_ids() -> None:
 
 def test_censored_samples_do_not_bias_f0() -> None:
     parameters = pytest.importorskip(
-        "slap2_voltage_extraction.parameters.set_params"
+        "voltex.parameters.set_params"
     )
     baseline = pytest.importorskip(
-        "slap2_voltage_extraction.source_extraction.compute_voltage_f0"
+        "voltex.source_extraction.compute_voltage_f0"
     )
     normalization = pytest.importorskip(
-        "slap2_voltage_extraction.source_extraction.compute_voltage_dff"
+        "voltex.source_extraction.compute_voltage_dff"
     )
     set_params = parameters.set_params
     compute_voltage_f0 = baseline.compute_voltage_f0
@@ -174,10 +174,10 @@ def test_censored_samples_do_not_bias_f0() -> None:
 
 def test_all_censored_epoch_is_safe() -> None:
     parameters = pytest.importorskip(
-        "slap2_voltage_extraction.parameters.set_params"
+        "voltex.parameters.set_params"
     )
     baseline = pytest.importorskip(
-        "slap2_voltage_extraction.source_extraction.compute_voltage_f0"
+        "voltex.source_extraction.compute_voltage_f0"
     )
     set_params = parameters.set_params
     compute_voltage_f0 = baseline.compute_voltage_f0

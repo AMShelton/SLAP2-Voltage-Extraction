@@ -3,9 +3,9 @@ requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "slap2-voltage-extraction"
+name = "voltex"
 version = "0.1.0"
-description = "Python implementation of the SLAP2 voltage-extraction pipeline"
+description = "VoltEX: voltage extraction from SLAP2 integration-ROI recordings"
 readme = "README.md"
 requires-python = ">=3.12,<3.15"
 dependencies = [
@@ -24,10 +24,10 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["slap2_voltage_extraction*"]
+include = ["voltex*"]
 
 [tool.setuptools.package-data]
-slap2_voltage_extraction = ["py.typed"]
+voltex = ["py.typed"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

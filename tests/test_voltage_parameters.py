@@ -7,12 +7,12 @@ import numpy as np
 import pytest
 
 parameters = pytest.importorskip(
-    "slap2_voltage_extraction.parameters.set_params",
+    "voltex.parameters.set_params",
     reason="Python parameter translation has not been implemented yet",
 )
 set_params = parameters.set_params
-asap7_params = pytest.importorskip("slap2_voltage_extraction.presets.asap7_params").asap7_params
-asap8_params = pytest.importorskip("slap2_voltage_extraction.presets.asap8_params").asap8_params
+asap7_params = pytest.importorskip("voltex.presets.asap7_params").asap7_params
+asap8_params = pytest.importorskip("voltex.presets.asap8_params").asap8_params
 
 
 EXPECTED_DEFAULTS = {
