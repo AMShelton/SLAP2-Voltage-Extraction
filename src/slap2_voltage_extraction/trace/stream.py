@@ -63,6 +63,10 @@ class TraceStream:
     Iterating yields ``(first_line, traces)``: the zero-based line of the
     block's first sample and a ``(n_lines, n_rois)`` float32 array. Blocks are
     consecutive and cover the recording.
+
+    With ``header_lines`` (zero-based lines of a cycle), ``x_offset_pix``,
+    ``y_offset_pix`` and ``z_offset_um`` hold the online motion offsets in
+    those lines' headers, ``(cycles, lines)``, once the stream has been read.
     """
 
     def __init__(
@@ -76,6 +80,7 @@ class TraceStream:
         *,
         workers: int = 1,
         block_bytes: int = _BLOCK_BYTES,
+        header_lines: Sequence[int] | None = None,
     ) -> None:
         header = multi_data_files.header  # type: ignore[attr-defined]
         self.lines_per_cycle = int(header["linesPerCycle"])
@@ -97,6 +102,25 @@ class TraceStream:
         self.total_lines = self.num_cycles * self.lines_per_cycle
         self.n_rois = int(masks.shape[2])
         self._workers = max(1, int(workers))
+
+        # Online motion offsets of the given lines of every cycle, decoded from the blocks as
+        # they are read. Line header (bytes): 20-21 xOffset_pix (int16), 22-23 yOffset_pix
+        # (int16), 32-35 zOffset_um (float32, in headers of 40 bytes or more).
+        self._header_words: np.ndarray | None = None
+        if header_lines is not None:
+            starts = np.asarray(
+                multi_data_files.lineHeaderIdxs,  # type: ignore[attr-defined]
+                dtype=np.int64,
+            )
+            # Reader contract: lineHeaderIdxs is the one-based int16 position in the first cycle.
+            self._header_words = (
+                starts[np.asarray(header_lines, dtype=np.int64)] - 1 - self._first_bytes // 2
+            )
+            self._header_has_z = int(header["lineHeaderSizeBytes"]) >= 40
+            shape = (self.num_cycles, self._header_words.size)
+            self.x_offset_pix = np.zeros(shape, dtype=np.float64)
+            self.y_offset_pix = np.zeros(shape, dtype=np.float64)
+            self.z_offset_um = np.zeros(shape, dtype=np.float64)
 
         self._kernel = _kernel(int(window_width_lines)).astype(np.float64)
         self._reach = (self._kernel.size - 1) // 2
@@ -196,6 +220,14 @@ class TraceStream:
                 count=(hi - lo) * self._cycle_words,
                 offset=self._first_bytes + (lo - int(start)) * 2 * self._cycle_words,
             ).reshape(hi - lo, self._cycle_words)
+            if self._header_words is not None:
+                cycles = slice(lo, hi)
+                self.x_offset_pix[cycles] = block[:, self._header_words + 10]
+                self.y_offset_pix[cycles] = block[:, self._header_words + 11]
+                if self._header_has_z:
+                    low = block[:, self._header_words + 16].astype(np.uint16).astype(np.uint32)
+                    high = block[:, self._header_words + 17].astype(np.uint16).astype(np.uint32)
+                    self.z_offset_um[cycles] = (low | (high << 16)).view(np.float32)
             values = block[:, self._words]
             # MATLAB lineage: int16 minimum is the acquisition sentinel and maps to zero.
             values[values == _SENTINEL] = 0

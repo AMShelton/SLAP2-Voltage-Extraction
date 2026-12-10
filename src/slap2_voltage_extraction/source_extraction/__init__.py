@@ -6,7 +6,11 @@ from .compute_voltage_dff import compute_voltage_dff
 from .compute_voltage_f0 import compute_voltage_f0
 from .expand_motion_mask_to_lines import expand_motion_mask_to_lines
 from .motion_censor_defaults import motion_censor_defaults
-from .read_source_online_motion import read_source_online_motion
+from .read_source_online_motion import (
+    online_motion_record,
+    online_motion_sample_lines,
+    read_source_online_motion,
+)
 from .validate_motion_censor_params import validate_motion_censor_params
 
 __all__ = [
@@ -16,6 +20,8 @@ __all__ = [
     "compute_voltage_f0",
     "expand_motion_mask_to_lines",
     "motion_censor_defaults",
+    "online_motion_record",
+    "online_motion_sample_lines",
     "read_source_online_motion",
     "validate_motion_censor_params",
 ]

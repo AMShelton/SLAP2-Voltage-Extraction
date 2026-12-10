@@ -127,3 +127,58 @@ def test_stream_of_roi_without_superpixels_is_zero(recording: tuple[Reader, np.n
     assert result.shape == (sum(FILE_CYCLES) * len(LINE_IDS), 3)
     assert np.count_nonzero(result[:, 2]) == 0
     assert np.count_nonzero(result[:, 0]) > 0
+
+
+def test_stream_decodes_online_motion_offsets_from_line_headers(tmp_path: Path) -> None:
+    """Offsets in 40-byte line headers, read from the same blocks as the samples."""
+
+    import struct
+
+    header = struct.Struct("<IIIIIhhQff")  # ..., xOffset_pix, yOffset_pix, timestamp, zOffset_um, zFeedback_um
+    assert header.size == 40
+    file_header = b"\x00" * 8
+    cycles_per_file = (2, 3)
+    expected: dict[str, list[list[float]]] = {"x": [], "y": [], "z": []}
+    files, cycle = [], 0
+    for index, cycles in enumerate(cycles_per_file):
+        content = bytearray(file_header)
+        for _ in range(cycles):
+            row: dict[str, list[float]] = {"x": [], "y": [], "z": []}
+            for line in range(2):
+                x, y, z = cycle - 3, 10 * line - cycle, 0.25 * cycle - 1.5 * line
+                content += header.pack(42, 322379495, line, 0, 0, x, y, 123456789 + cycle, z, 0.0)
+                content += struct.pack("<h", 100 + cycle)
+                for name, value in (("x", x), ("y", y), ("z", z)):
+                    row[name].append(value)
+            for name in row:
+                expected[name].append(row[name])
+            cycle += 1
+        path = tmp_path / f"headers-CYCLE-{index:06d}.dat"
+        path.write_bytes(bytes(content))
+        files.append(DataFile(str(path), [np.asarray([[0], [20]], dtype=np.uint32)]))
+    reader = Reader(
+        header={
+            "dmdPixelsPerRow": 2,
+            "dmdPixelsPerColumn": 2,
+            "bytesPerCycle": 84,
+            "firstCycleOffsetBytes": 8,
+            "linesPerCycle": 2,
+            "lineHeaderSizeBytes": 40,
+        },
+        hDataFiles=files,
+        lineSuperPixelIDs=[np.asarray([20], dtype=np.uint32), np.asarray([20], dtype=np.uint32)],
+        lineFastZIdxs=np.asarray([1, 1]),
+        lineDataStartIdxs=np.asarray([25, 46]),
+    )
+    reader.lineHeaderIdxs = np.asarray([5, 26])  # one-based int16 position of each line header
+    masks = np.zeros((2, 2, 1), dtype=bool)
+    masks[0, 0, 0] = True
+
+    stream = TraceStream(reader, masks, 0, 0, 1, 1, header_lines=[0, 1], block_bytes=84)
+    result = np.concatenate([block for _, block in stream], axis=0)
+
+    np.testing.assert_array_equal(stream.x_offset_pix, expected["x"])
+    np.testing.assert_array_equal(stream.y_offset_pix, expected["y"])
+    np.testing.assert_array_equal(stream.z_offset_um, np.asarray(expected["z"], dtype=np.float32))
+    # the samples next to the headers are read as before
+    np.testing.assert_allclose(result, per_roi(reader, masks, 1, 1), rtol=2e-5, atol=1e-3)

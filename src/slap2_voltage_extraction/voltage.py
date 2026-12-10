@@ -26,6 +26,8 @@ from .source_extraction import (
     compute_source_motion_mask,
     compute_voltage_dff,
     compute_voltage_f0,
+    online_motion_record,
+    online_motion_sample_lines,
 )
 from .exceptions import Slap2VoltageError
 
@@ -932,38 +934,14 @@ def voltage(
                         sample_rate_hz,
                         resolve_sample_rate_hz(mdf),
                     )
-                    if bool(params["motion_censor_enable"]):
-                        print("[voltage]   Reading and applying online motion censoring...", flush=True)
-                        motion_mask, motion_info = compute_source_motion_mask(mdf, params, sample_rate_hz)
-                        write_motion_mask_slices(
-                            output_path,
-                            path_name,
-                            motion_mask,
-                            source_trials,
-                            first_line[path_idx],
-                            last_line[path_idx],
-                            trial_offsets,
-                            trial_num_samples[path_idx],
+                    censor_lines = (
+                        online_motion_sample_lines(
+                            int(mdf.header["linesPerCycle"]),  # type: ignore[attr-defined]
+                            int(params["motion_samples_per_cycle"]),
                         )
-                        path_summary["motion"].append(
-                            {
-                                "source": source_name,
-                                "fraction_censored": motion_info["fraction_censored"],
-                                "scale_um": motion_info["scale_um"],
-                                "threshold_um": motion_info["threshold_um"],
-                                "num_cycles": motion_info["num_cycles"],
-                                "lines_per_cycle": motion_info["lines_per_cycle"],
-                            }
-                        )
-                        if float(motion_info["fraction_censored"]) > float(
-                            params["motion_max_frac_censored"]
-                        ):
-                            warnings.warn(
-                                f"Voltage:MotionCensorHigh: {100 * float(motion_info['fraction_censored']):.1f}% "
-                                f"of {source_name} is motion-censored.",
-                                RuntimeWarning,
-                                stacklevel=2,
-                            )
+                        if bool(params["motion_censor_enable"])
+                        else None
+                    )
                     started = time.perf_counter()
                     try:
                         stream = TraceStream(
@@ -974,6 +952,7 @@ def voltage(
                             int(params["trace_window_lines"]),
                             int(params["trace_expected_window_lines"]),
                             workers=workers,
+                            header_lines=censor_lines,
                         )
                     except Exception as exc:
                         raise _error(
@@ -1024,6 +1003,50 @@ def voltage(
                             write_seconds += time.perf_counter() - write_started
                     timing["raw_write_s"] += write_seconds
                     timing["raw_trace_s"] += time.perf_counter() - started - write_seconds
+                    if censor_lines is not None:
+                        # Offsets were decoded from the blocks read above; no second pass over the files.
+                        print("[voltage]   Applying online motion censoring...", flush=True)
+                        motion = online_motion_record(
+                            stream.x_offset_pix.reshape(-1),
+                            stream.y_offset_pix.reshape(-1),
+                            stream.z_offset_um.reshape(-1),
+                            censor_lines,
+                            stream.lines_per_cycle,
+                            stream.num_cycles,
+                            sample_rate_hz,
+                        )
+                        motion_mask, motion_info = compute_source_motion_mask(
+                            mdf, params, sample_rate_hz, motion
+                        )
+                        write_motion_mask_slices(
+                            output_path,
+                            path_name,
+                            motion_mask,
+                            source_trials,
+                            first_line[path_idx],
+                            last_line[path_idx],
+                            trial_offsets,
+                            trial_num_samples[path_idx],
+                        )
+                        path_summary["motion"].append(
+                            {
+                                "source": source_name,
+                                "fraction_censored": motion_info["fraction_censored"],
+                                "scale_um": motion_info["scale_um"],
+                                "threshold_um": motion_info["threshold_um"],
+                                "num_cycles": motion_info["num_cycles"],
+                                "lines_per_cycle": motion_info["lines_per_cycle"],
+                            }
+                        )
+                        if float(motion_info["fraction_censored"]) > float(
+                            params["motion_max_frac_censored"]
+                        ):
+                            warnings.warn(
+                                f"Voltage:MotionCensorHigh: {100 * float(motion_info['fraction_censored']):.1f}% "
+                                f"of {source_name} is motion-censored.",
+                                RuntimeWarning,
+                                stacklevel=2,
+                            )
                 finally:
                     _close(mdf)
             print(
