@@ -24,7 +24,7 @@ dev = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
-include = ["voltex*"]
+include = ["voltex*", "slap2_voltage_extraction*"]
 
 [tool.setuptools.package-data]
 voltex = ["py.typed"]
