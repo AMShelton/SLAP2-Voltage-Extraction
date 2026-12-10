@@ -197,7 +197,12 @@ class TestVoltage:
             f0 = handle["/Path1/sources/temporal/f0"][...]
             dff = handle["/Path1/sources/temporal/dff"][...]
             assert raw.dtype == np.float32
-            assert raw.shape == f0.shape == dff.shape == (1, 1, 8)
+            # (n_rois, 1, n_samples) stored column-major: time is the first h5py axis.
+            assert raw.shape == f0.shape == dff.shape == (8, 1, 1)
+            assert handle["/Path1/frame_info/frame_line_idxs"].shape == (1, 8)
+            assert handle["/Path1/frame_info/trial_num_frames"].shape == (1, 1)
+            assert handle["/Path1/sources/spatial/profiles"].shape == (2, 2, 1, 1)
+            assert handle["/Path1/sources/spatial/coords"].shape == (3, 1)
             assert np.all(np.isfinite(raw))
             assert np.min(raw) > 0
             np.testing.assert_allclose(f0, np.full_like(f0, np.median(raw)), atol=1e-5, rtol=0)

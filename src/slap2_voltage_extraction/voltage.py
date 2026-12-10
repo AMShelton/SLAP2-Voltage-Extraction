@@ -2,8 +2,9 @@
 
 For compatibility with established consumers, path names are ``Path1`` based,
 trial-table line bounds are one-based and inclusive, and temporal data
-are stored with shape ``(n_rois, 1, n_samples)``. Python implementation details
-use zero-based indices and half-open slices.
+have dimensions ``(n_rois, 1, n_samples)`` stored column-major, which h5py
+reads as ``(n_samples, 1, n_rois)``. Python implementation details use
+zero-based indices and half-open slices.
 """
 
 from __future__ import annotations
@@ -413,12 +414,21 @@ def compute_trial_offsets(lengths: object) -> tuple[np.ndarray, int]:
 
 
 def _create_dataset(handle: h5py.File, path: str, value: object, dtype: object) -> h5py.Dataset:
+    """Write ``value`` in the column-major interchange layout.
+
+    ``value`` has the dimensions of the established contract (for example
+    ``(n_rois, 1, n_rows, n_cols)``). Files of this contract store arrays
+    column-major (``row_major=0``), so h5py sees the axes reversed.
+    """
+
     parent, name = path.rsplit("/", 1)
     group = handle.require_group(parent)
     array = np.asarray(value, dtype=dtype)
     if array.ndim == 0:
         array = array.reshape(1, 1)
-    return group.create_dataset(name, data=array, dtype=dtype)
+    elif array.ndim == 1:
+        array = array.reshape(-1, 1)
+    return group.create_dataset(name, data=array.T, dtype=dtype)
 
 
 def initialize_path_output(
@@ -444,18 +454,19 @@ def initialize_path_output(
         _create_dataset(handle, f"{path_name}/frame_info/trial_epoch", trial_epoch.reshape(-1, 1), np.int32)
         if total_samples:
             frame = handle.require_group(f"{path_name}/frame_info")
+            # Column-major interchange layout: a (total_samples, 1) vector is (1, total_samples) in h5py.
             line_dataset = frame.create_dataset(
-                "frame_line_idxs", (total_samples, 1), dtype=np.int32, chunks=(chunk_samples, 1)
+                "frame_line_idxs", (1, total_samples), dtype=np.int32, chunks=(1, chunk_samples)
             )
             epoch_dataset = frame.create_dataset(
-                "sample_epoch", (total_samples, 1), dtype=np.int32, chunks=(chunk_samples, 1)
+                "sample_epoch", (1, total_samples), dtype=np.int32, chunks=(1, chunk_samples)
             )
             if bool(params["motion_censor_enable"]):
                 frame.create_dataset(
                     "motion_censor",
-                    (total_samples, 1),
+                    (1, total_samples),
                     dtype=np.uint8,
-                    chunks=(chunk_samples, 1),
+                    chunks=(1, chunk_samples),
                     fillvalue=0,
                 )
             for trial_index, length in enumerate(trial_lengths):
@@ -469,8 +480,8 @@ def initialize_path_output(
                         f"Trial {trial_index + 1} line vector length mismatch.",
                     )
                 offset = int(trial_offsets[trial_index])
-                line_dataset[offset : offset + n, 0] = lines
-                epoch_dataset[offset : offset + n, 0] = int(trial_epoch[trial_index])
+                line_dataset[0, offset : offset + n] = lines
+                epoch_dataset[0, offset : offset + n] = int(trial_epoch[trial_index])
         n_rois = masks.shape[2]
         if not n_rois or not total_samples:
             return
@@ -500,11 +511,12 @@ def initialize_path_output(
         compression = "gzip" if int(params["h5_deflate"]) > 0 else None
         compression_opts = int(params["h5_deflate"]) if compression else None
         for name in ("raw_f", "f0", "dff"):
+            # (n_rois, 1, total_samples) in the contract; time is the first h5py axis.
             temporal.create_dataset(
                 name,
-                (n_rois, 1, total_samples),
+                (total_samples, 1, n_rois),
                 dtype=dtype,
-                chunks=(1, 1, chunk_samples),
+                chunks=(chunk_samples, 1, 1),
                 fillvalue=np.nan,
                 compression=compression,
                 compression_opts=compression_opts,
@@ -609,7 +621,7 @@ def write_raw_source_slices(
             if segment.size != n:
                 raise _error("Voltage:TraceLengthMismatch", "Contiguous source block length mismatch.")
             output_start = int(trial_offsets[trials[0]])
-            dataset[roi_idx, 0, output_start : output_start + n] = segment
+            dataset[output_start : output_start + n, 0, roi_idx] = segment
             return 1
         writes = 0
         for trial_index in trials:
@@ -625,7 +637,7 @@ def write_raw_source_slices(
             if segment.size != n:
                 raise _error("Voltage:TraceLengthMismatch", "Trial source block length mismatch.")
             output_start = int(trial_offsets[trial_index])
-            dataset[roi_idx, 0, output_start : output_start + n] = segment
+            dataset[output_start : output_start + n, 0, roi_idx] = segment
             writes += 1
     return writes
 
@@ -655,7 +667,7 @@ def write_motion_mask_slices(
             if start < 0 or stop > line_mask.size or segment.size != n:
                 raise _error("Voltage:MotionMaskLengthMismatch", "Contiguous motion-mask length mismatch.")
             output_start = int(trial_offsets[trials[0]])
-            dataset[output_start : output_start + n, 0] = segment.astype(np.uint8)
+            dataset[0, output_start : output_start + n] = segment.astype(np.uint8)
             return
         for trial_index in trials:
             n = int(trial_lengths[trial_index])
@@ -668,7 +680,7 @@ def write_motion_mask_slices(
                     f"Trial{trial_index + 1} motion-mask length mismatch.",
                 )
             output_start = int(trial_offsets[trial_index])
-            dataset[output_start : output_start + n, 0] = segment.astype(np.uint8)
+            dataset[0, output_start : output_start + n] = segment.astype(np.uint8)
 
 
 def complete_epochs_for_source(
@@ -747,8 +759,8 @@ def write_derived_epoch(
             raise _error("Voltage:DisjointEpoch", "Epoch trials are not contiguous on the output axis.")
     start = int(trial_offsets[selected[0]])
     with h5py.File(filename, "a") as handle:
-        handle[f"{path_name}/sources/temporal/f0"][roi_idx, 0, start : start + n_epoch] = f0
-        handle[f"{path_name}/sources/temporal/dff"][roi_idx, 0, start : start + n_epoch] = dff
+        handle[f"{path_name}/sources/temporal/f0"][start : start + n_epoch, 0, roi_idx] = f0
+        handle[f"{path_name}/sources/temporal/dff"][start : start + n_epoch, 0, roi_idx] = dff
 
 
 def transform_path_epochs(
@@ -778,11 +790,11 @@ def transform_path_epochs(
             started = time.perf_counter()
             with h5py.File(filename, "r") as handle:
                 raw = np.asarray(
-                    handle[f"{path_name}/sources/temporal/raw_f"][roi_idx, 0, start : start + n_epoch]
+                    handle[f"{path_name}/sources/temporal/raw_f"][start : start + n_epoch, 0, roi_idx]
                 ).reshape(-1)
                 censor = (
                     np.asarray(
-                        handle[f"{path_name}/frame_info/motion_censor"][start : start + n_epoch, 0],
+                        handle[f"{path_name}/frame_info/motion_censor"][0, start : start + n_epoch],
                         dtype=bool,
                     )
                     if bool(params["motion_censor_enable"])

@@ -1,4 +1,9 @@
-"""Save nested mappings using the established HDF5 struct schema."""
+"""Save nested mappings using the established HDF5 struct schema.
+
+Arrays are stored column-major (``/row_major`` = 0), as the MATLAB writer of
+this schema stores them: a value of shape ``(a, b, c)`` is an h5py dataset
+of shape ``(c, b, a)``. :func:`load_struct_from_h5` reverses the axes again.
+"""
 
 from __future__ import annotations
 
@@ -59,6 +64,9 @@ def _write_value(group: h5py.Group, name: str, value: Any, path: str) -> None:
     if array is not None:
         if array.size == 0:
             return
+        # Column-major interchange layout (row_major=0): dimensions on disk are those of the
+        # value, stored column-major, so h5py sees the axes reversed.
+        array = array.T
         if array.dtype == object:
             text = _text_array(array, path)
             group.create_dataset(name, data=text, dtype=h5py.string_dtype("utf-8"))

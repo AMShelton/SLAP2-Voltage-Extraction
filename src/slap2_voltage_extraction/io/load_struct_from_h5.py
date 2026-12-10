@@ -1,4 +1,10 @@
-"""Load nested mappings from the established HDF5 struct schema."""
+"""Load nested mappings from the established HDF5 struct schema.
+
+Files of this schema store arrays column-major (``/row_major`` = 0, also
+assumed when the marker is absent), so h5py sees their axes reversed. Loaded
+arrays have the dimensions the writer gave them, for example
+``(n_paths, n_trials)`` for the fields of a trial table.
+"""
 
 from __future__ import annotations
 
@@ -27,13 +33,24 @@ def _decode_text(value: Any) -> Any:
     return value
 
 
-def _read_group(group: h5py.Group) -> dict[str, Any]:
+def _is_column_major(handle: h5py.File) -> bool:
+    """Whether arrays are stored column-major (the schema's default; ``/row_major`` = 0)."""
+
+    marker = handle.get("row_major")
+    if not isinstance(marker, h5py.Dataset):
+        return True
+    return int(np.asarray(marker[()]).reshape(-1)[0]) == 0
+
+
+def _read_group(group: h5py.Group, column_major: bool) -> dict[str, Any]:
     result: dict[str, Any] = {}
     for name, item in group.items():
         if isinstance(item, h5py.Group):
-            result[name] = _read_group(item)
+            result[name] = _read_group(item, column_major)
             continue
         value = item[()]
+        if column_major and isinstance(value, np.ndarray) and value.ndim > 1:
+            value = value.T
         if h5py.check_string_dtype(item.dtype) is not None:
             value = _decode_text(value)
             if name not in _CELL_TEXT_FIELDS and isinstance(value, np.ndarray) and value.shape == ():
@@ -75,7 +92,7 @@ def load_struct_from_h5(
     if not path.is_file():
         raise Slap2VoltageError("loadStructFromH5:FileNotFound", f"File not found: {path}")
     with h5py.File(path, "r") as handle:
-        result = _read_group(handle)
+        result = _read_group(handle, _is_column_major(handle))
     _normalize_legacy_fields(result)
     return result
 

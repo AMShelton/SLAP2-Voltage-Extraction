@@ -85,12 +85,41 @@ def test_dataset_dimensions_and_layout_marker(h5_file: Path) -> None:
 
     save_struct_to_h5(input_value, h5_file)
 
+    # Column-major storage: h5py sees the axes of each value reversed.
     with h5py.File(h5_file, "r") as handle:
-        assert handle["matrix"].shape == (2, 3, 4)
-        assert handle["filename"].shape == (1, 3)
+        assert handle["matrix"].shape == (4, 3, 2)
+        np.testing.assert_array_equal(handle["matrix"][...], input_value["matrix"].T)
+        assert handle["filename"].shape == (3, 1)
         row_major = handle["row_major"][()]
     assert np.asarray(row_major).dtype == np.dtype(np.uint8)
     assert row_major == np.uint8(0)
+
+
+def test_column_major_trial_table_loads_as_paths_by_trials(h5_file: Path) -> None:
+    """A table stored as the MATLAB writer stores it: 2 paths x 3 trials is (3, 2) in h5py."""
+
+    h5py = pytest.importorskip("h5py")
+    names = np.array([[b"a1.dat", b"a2.dat"], [b"b1.dat", b"b2.dat"], [b"c1.dat", b"c2.dat"]], dtype=object)
+    first = np.array([[1.0, 1.0], [11.0, 21.0], [21.0, 41.0]])
+    with h5py.File(h5_file, "w") as handle:
+        handle.create_dataset("filename", data=names, dtype=h5py.string_dtype("utf-8"))
+        handle.create_dataset("slap2_info/first_line", data=first)
+        handle.create_dataset("row_major", data=np.zeros((1, 1), dtype=np.uint8))
+
+    actual = load_struct_from_h5(h5_file)
+
+    assert actual["filename"].shape == (2, 3)
+    np.testing.assert_array_equal(actual["filename"][0], ["a1.dat", "b1.dat", "c1.dat"])
+    np.testing.assert_array_equal(actual["slap2_info"]["first_line"], [[1.0, 11.0, 21.0], [1.0, 21.0, 41.0]])
+
+
+def test_row_major_file_is_loaded_without_reversing_axes(h5_file: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    with h5py.File(h5_file, "w") as handle:
+        handle.create_dataset("matrix", data=np.arange(6.0).reshape(2, 3))
+        handle.create_dataset("row_major", data=np.uint8(1))
+
+    assert load_struct_from_h5(h5_file)["matrix"].shape == (2, 3)
 
 
 def test_empty_values_are_skipped(h5_file: Path) -> None:
