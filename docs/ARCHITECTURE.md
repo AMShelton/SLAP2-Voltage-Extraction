@@ -36,6 +36,9 @@ Some file formats predate this package and deliberately retain conventions that 
 
 - `trial_table.h5` stores `first_line` and `last_line` as one-based inclusive values.
 - HDF5 field names, dtypes, dimensions, axis orientations, and `row_major=0` are stable contracts.
+- Arrays in these files are stored column-major, so h5py sees their axes reversed: a trial table of 2 paths and 97 trials is `(97, 2)` on disk, and `raw_f` with dimensions `(n_rois, 1, n_samples)` is `(n_samples, 1, n_rois)`. `load_struct_from_h5`, `save_struct_to_h5` and the datasets `voltage()` writes directly all follow this; in memory, arrays have the contract's dimensions.
+- The SLAP2 reader (`slap2_utils`) numbers fast-z planes from one in `lineFastZIdxs` (0 for lines without a single plane) and lists a placeholder before the planes in `fastZs` for old-format metadata. `z_idx` is the zero-based position of the plane in `zPixelReplacementMaps`.
+- DMD pixels are numbered row-major in the parse plan (`row * dmdPixelsPerRow + column`, from zero). This is the column-major numbering of a `[dmdPixelsPerRow, dmdPixelsPerColumn]` map, which is how logical pixel maps are numbered.
 - Serialized ROI identifiers remain one-based where required by existing consumers.
 - Stable domain error identifiers are exposed through `Slap2VoltageError.code`.
 
@@ -47,4 +50,4 @@ The full SLAP2 binary reader is external. Normal operation imports a compatible 
 
 ## Testing boundaries
 
-`tests/` contains deterministic unit and contract tests. Real SLAP2 files and readers, thread safety, memory use, performance, and full-session behavior should be covered by a separate integration suite.
+`tests/` contains deterministic unit and contract tests. `tests/test_real_reader.py` checks the reader conventions above against the real reader and the example recording that ships with `slap2_utils`. Thread safety, memory use, performance, and full-session behavior should be covered by a separate integration suite.
