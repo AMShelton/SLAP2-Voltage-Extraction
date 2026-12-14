@@ -1,8 +1,10 @@
 """Run the pipeline on a whole session and compare every sample with a MATLAB summary.
 
     python validation/compare_with_matlab.py <trial_table.h5> <MATLAB experiment_summary.h5> <output folder>
+        [<folder with the .dat files>]
 
-The parameters are read from the MATLAB file, so the two runs are like for like. Nothing is written next to
+The parameters are read from the MATLAB file, so the two runs are like for like. Give the fourth argument
+when the session was moved after the trial table was built (it stores the old path). Nothing is written next to
 the data: the Python summary goes to <output folder>/experiment_summary_python.h5, and an existing one is
 not replaced. Prints the run time and, per path, whether the static fields are identical and the largest
 difference in raw_f, f0 (relative) and dff (absolute), with the count of samples that are NaN in one file only.
@@ -62,7 +64,7 @@ def _scalar(dataset):
     return float(values[0])
 
 
-def matlab_params(matlab_summary, output_dir):
+def matlab_params(matlab_summary, output_dir, data_dir=""):
     """Parameters of the MATLAB run, in the Python names; MATLAB counts channels and planes from one."""
     with h5py.File(matlab_summary, "r") as f:
         stored = f["params"]
@@ -72,6 +74,7 @@ def matlab_params(matlab_summary, output_dir):
         params["ch_idx"] = int(_scalar(stored["chIdx"])) - 1 if "chIdx" in stored else 0
         params["z_idx"] = int(_scalar(stored["zIdx"])) - 1 if "zIdx" in stored else 0
     params.update(output_dir=str(output_dir), output_filename="experiment_summary_python.h5", overwrite=False)
+    params["data_dir"] = str(data_dir)
     return set_params("Voltage", params)
 
 
@@ -107,10 +110,10 @@ def compare_path(python_group, matlab_group):
 
 def main(argv=None):
     args = sys.argv[1:] if argv is None else argv
-    if len(args) != 3:
+    if len(args) not in (3, 4):
         sys.exit(__doc__)
-    trial_table, matlab_summary, output_dir = (pathlib.Path(a) for a in args)
-    params = matlab_params(matlab_summary, output_dir)
+    trial_table, matlab_summary, output_dir = (pathlib.Path(a) for a in args[:3])
+    params = matlab_params(matlab_summary, output_dir, args[3] if len(args) == 4 else "")
     shown = ("trace_window_lines", "trace_expected_window_lines", "f0_method", "f0_bin_s", "f0_smooth_s",
              "indicator_name", "indicator_direction", "motion_censor_enable", "ch_idx", "z_idx")
     print("parameters from the MATLAB file:", {k: params[k] for k in shown})

@@ -30,6 +30,7 @@ EXPECTED_DEFAULTS = {
     "n_workers": 4,
     "max_concurrent_rois": 2,
     "precision": "single",
+    "data_dir": "",
     "output_dir": "",
     "output_filename": "VoltageSummary.h5",
     "overwrite": False,

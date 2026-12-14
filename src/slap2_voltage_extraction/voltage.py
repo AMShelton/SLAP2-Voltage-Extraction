@@ -184,7 +184,17 @@ def infer_analysis_epochs(trial_table: Mapping[str, Any], filenames: np.ndarray)
     return result
 
 
-def resolve_data_dir(trial_table: Mapping[str, Any], trial_table_dir: Path) -> Path:
+def resolve_data_dir(trial_table: Mapping[str, Any], trial_table_dir: Path, override: str = "") -> Path:
+    """Folder of the raw files: ``override`` if given, else the trial table's, else beside the table.
+
+    The trial table stores an absolute path from the machine that built it, which is stale once a
+    session folder is moved or seen through another drive mapping.
+    """
+    if override:
+        folder = Path(override)
+        if not folder.is_dir():
+            raise _error("Voltage:MissingDataDir", f"data_dir is not a folder: {folder}")
+        return folder
     data_dir = trial_table.get("datadr", "")
     if isinstance(data_dir, np.ndarray) and data_dir.size == 1:
         data_dir = data_dir.item()
@@ -204,7 +214,11 @@ def resolve_data_file_path(data_dir: Path, trial_table_dir: Path, filename: str)
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    raise _error("Voltage:MissingDataFile", f"Could not find raw SLAP2 file: {filename}")
+    raise _error(
+        "Voltage:MissingDataFile",
+        f"Could not find raw SLAP2 file {filename} in {data_dir} or beside the trial table. "
+        "If the session was moved, set the data_dir parameter to the folder that holds the .dat files.",
+    )
 
 
 def build_acquisition_roi_mask(roi: object, n_rows: int, n_cols: int, source_roi_idx: int) -> np.ndarray:
@@ -766,7 +780,7 @@ def voltage(
     trial_table = load_struct_from_h5(trial_table_path)
     validate_trial_table(trial_table)
     trial_table_dir = trial_table_path.parent
-    data_dir = resolve_data_dir(trial_table, trial_table_dir)
+    data_dir = resolve_data_dir(trial_table, trial_table_dir, str(params["data_dir"]))
     output_dir = Path(str(params["output_dir"])) if params["output_dir"] else trial_table_dir / "Voltage"
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / str(params["output_filename"])

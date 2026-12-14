@@ -34,3 +34,5 @@ python validation/compare_with_matlab.py \
   /path/to/Voltage/experiment_summary.h5 \
   /path/to/scratch
 ```
+
+Add the folder that holds the `.dat` files as a fourth argument when the session was moved after its trial table was built; the table stores the old path. The same folder can be given to `voltage` as the `data_dir` parameter.

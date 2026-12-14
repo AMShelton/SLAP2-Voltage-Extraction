@@ -245,6 +245,27 @@ class TestVoltage:
 
         assert Path(summary["trial_table_path"]) == work_dir / "trial_table.h5"
 
+    def test_data_dir_parameter_finds_data_that_was_moved(self, tmp_path: Path, write_int16) -> None:
+        work_dir = tmp_path / "work"
+        moved = tmp_path / "moved"
+        output_dir = tmp_path / "output"
+        for folder in (work_dir, moved, output_dir):
+            folder.mkdir()
+        write_trial_table(work_dir, "source.dat", 1, 4)  # stores work_dir as the data folder
+        write_int16(str(moved / "source.dat"), np.arange(20, 36, dtype=np.int16))
+
+        with pytest.raises(Exception) as caught:
+            voltage(work_dir, params(output_dir))
+        assert_error_code(caught.value, "Voltage:MissingDataFile")
+
+        with pytest.raises(Exception) as caught:
+            voltage(work_dir, params(output_dir, data_dir=str(tmp_path / "absent")))
+        assert_error_code(caught.value, "Voltage:MissingDataDir")
+
+        summary = voltage(work_dir, params(output_dir, data_dir=str(moved)))
+
+        assert Path(summary["output_path"]).is_file()
+
     def test_existing_output_is_preserved_without_overwrite(self, tmp_path: Path) -> None:
         work_dir = tmp_path / "work"
         output_dir = tmp_path / "output"
