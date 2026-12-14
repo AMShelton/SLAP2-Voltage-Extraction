@@ -191,8 +191,11 @@ end
 
 function [objs,trace,sumDataWeighted,sumExpected,sumExpectedWeighted] = processNoData(objs,windowWidth_lines,expectedWindowWidth_lines)
 %PROCESSNODATA Run TracePixel.process on a worker, returning objs without loaded data.
-[objs,trace,sumDataWeighted,sumExpected,sumExpectedWeighted] = ...
+[objs,~,sumDataWeighted,sumExpected,sumExpectedWeighted] = ...
     objs.process(windowWidth_lines,expectedWindowWidth_lines);
+% The per-chunk trace is recomputed from the summed terms in finalize, so
+% don't serialize a full-length copy back to the client.
+trace = single([]);
 for k = 1:numel(objs)
     objs(k).data = single([]);
     objs(k).isLoaded = false;
