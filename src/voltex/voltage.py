@@ -1041,6 +1041,7 @@ def voltage(
                             workers=workers,
                             header_lines=censor_lines,
                             variance=with_variance,
+                            line_gain=params["trace_line_gain"] == "fit",
                         )
                     except Exception as exc:
                         raise _error(
@@ -1065,6 +1066,18 @@ def voltage(
                     )
                     write_seconds = 0.0
                     with h5py.File(output_path, "a", rdcc_nbytes=cache_bytes, rdcc_nslots=100_003) as handle:
+                        gains = handle.require_group(f"{path_name}/frame_info/line_gain").create_dataset(
+                            f"source_{source_idx + 1}", data=stream.line_gains().astype(np.float32)
+                        )
+                        gains.attrs["recording"] = str(source_name)
+                        gains.attrs["cycles_used"] = int(stream.line_gain_cycles)
+                        gains.attrs["meaning"] = (
+                            "(ROI, line of the scan cycle): mean sample of the ROI's superpixels on that line "
+                            "over their mean sample on all their lines; NaN where the ROI is not read. The "
+                            "extraction uses these per superpixel (trace_line_gain = fit). cycles_used = 0: not "
+                            "estimated (trace_line_gain = none, or fewer than 1000 cycles) and every visit "
+                            "counts as 1."
+                        )
                         dataset = handle[f"{path_name}/sources/temporal/raw_f"]
                         variance_dataset = (
                             handle[f"{path_name}/sources/temporal/var_factor"] if with_variance else None

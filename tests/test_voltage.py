@@ -480,6 +480,8 @@ class TestMotionCensorSource:
         with self._run(tmp_path, work_dir, indicator_name="ASAP7", motion_censor_enable=False) as handle:
             assert "motion_censor" not in handle["Path1/frame_info"]
             assert "raster_qc" not in handle["Path1/frame_info"]
+            gains = handle["Path1/frame_info/line_gain/source_1"]
+            assert gains.attrs["cycles_used"] == 0 and gains.shape[0] == 1  # too short to estimate
 
     def test_variance_factor_is_written_only_when_asked(self, tmp_path: Path, write_int16) -> None:
         work_dir = self._session(tmp_path / "work", write_int16)

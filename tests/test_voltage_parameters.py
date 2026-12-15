@@ -31,6 +31,7 @@ EXPECTED_DEFAULTS = {
     "max_concurrent_rois": 2,
     "precision": "single",
     "variance_mode": "none",
+    "trace_line_gain": "fit",
     "data_dir": "",
     "output_dir": "",
     "output_filename": "VoltageSummary.h5",

@@ -36,6 +36,9 @@ def _voltage_defaults() -> dict[str, object]:
         # "kernel": also store the variance factor of every sample (sources/temporal/var_factor),
         # from the sums of the kernel and of its square over the samples it used. "none": do not.
         "variance_mode": "none",
+        # "fit": every visit of a superpixel counts with its gain on that line of the scan cycle,
+        # estimated from the recording. "none": every visit counts as 1 (the MATLAB estimator).
+        "trace_line_gain": "fit",
         # Folder holding the raw .dat files. Empty: the folder stored in the trial table.
         "data_dir": "",
         "output_dir": "",
@@ -194,6 +197,7 @@ def _validate_voltage_params(params: Mapping[str, object]) -> dict[str, object]:
     result["f0_method"] = _choice(result["f0_method"], {"robust", "static"}, "f0_method")
     result["precision"] = _choice(result["precision"], {"single", "double"}, "precision")
     result["variance_mode"] = _choice(result["variance_mode"], {"kernel", "none"}, "variance_mode")
+    result["trace_line_gain"] = _choice(result["trace_line_gain"], {"fit", "none"}, "trace_line_gain")
     result["data_dir"] = str(result["data_dir"])
     result["output_dir"] = str(result["output_dir"])
     result["output_filename"] = str(result["output_filename"])

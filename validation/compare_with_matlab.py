@@ -75,6 +75,9 @@ def matlab_params(matlab_summary, output_dir, data_dir=""):
         params["z_idx"] = int(_scalar(stored["zIdx"])) - 1 if "zIdx" in stored else 0
     params.update(output_dir=str(output_dir), output_filename="experiment_summary_python.h5", overwrite=False)
     params["data_dir"] = str(data_dir)
+    # MATLAB counts every visit of a superpixel as 1, and the online rule is the one it has.
+    params["trace_line_gain"] = "none"
+    params["motion_censor_source"] = "online"
     return set_params("Voltage", params)
 
 

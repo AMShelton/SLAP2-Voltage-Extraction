@@ -85,6 +85,20 @@ The session's trial table is not changed. A copy in `raster_registration/` besid
 
 GIAnT-Python and VOLTex name the same reader (`slap2-utils`) from two forks; `[tool.uv] override-dependencies` installs one copy (the one VOLTex is tested against) for both.
 
+## Line gains (`trace_line_gain`)
+
+The MATLAB estimator takes every visit of a superpixel to have the same expected sample. In real recordings a superpixel reads differently on different lines of the scan cycle, by several percent; the lowest readings are on lines that are not followed by another read of the same superpixel. Because an ROI is read on a fixed set of lines, this puts the scan-cycle rate and its multiples into `raw_f` (a median of 4 % peak to peak in ASAP8 somatic ROIs, up to 11 %).
+
+With `trace_line_gain = "fit"` (default) the model is `E[x_p on line j] = m_p(t) * g_pj`. `g_pj` is fixed for a recording: the mean sample of superpixel `p` on line `j` over its mean sample on all its lines, from 20,000 cycles taken in 20 stretches spread over the recording (all cycles when there are fewer). In the estimator the indicator of a visit becomes `g_pj`, in the kernel term and in the window mean alike:
+
+    trace(t) = sum_p share_p (k * x_p)(t) / sum_p m_p(t) (k * g_p)(t) * sum_p m_p(t),   m_p(t) = window sum of x_p / window sum of g_p
+
+The samples are not rescaled. For samples whose variance is proportional to their mean, this ratio of weighted sums is the maximum-likelihood estimate of the common time course. Kernel, sampling rate and bandwidth are unchanged, nothing is subtracted, and no parameter is fitted per time point; the gains are a property of the acquisition schedule.
+
+A recording of fewer than 1,000 cycles keeps unit gains, because a gain estimated from so few samples is noisier than the effect. `frame_info/line_gain/source_<n>` holds the gains pooled per ROI and line and, as `cycles_used`, how many cycles they come from (0: not estimated). `trace_line_gain = "none"` gives the MATLAB estimator; `validation/compare_with_matlab.py` uses it.
+
+The variance factor uses the same gains: `F1` and `F2` are sums of `k g` and `k^2 g` over the visits.
+
 ## Variance factor (`variance_mode`)
 
 With `variance_mode = "kernel"` `sources/temporal/var_factor` holds, for every sample of `raw_f`, the factor `v` in `Var[raw_f] = g * raw_f * v`, where `g` is the variance of a raw sample divided by its mean. It follows GIAnT-Python #89: with `F1` and `F2` the sums of the kernel and of its square over the visits of a superpixel inside the kernel window, and `e` the expected brightness of the superpixel,
