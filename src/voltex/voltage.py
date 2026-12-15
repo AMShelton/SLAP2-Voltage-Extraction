@@ -609,10 +609,11 @@ def write_raw_block(
 
 
 def resolve_motion_censor_source(params: Mapping[str, object]) -> str:
-    """``"none"``, ``"online"`` or ``"raster"``; with ``"auto"`` the indicator's polarity decides.
+    """``"none"``, ``"online"``, ``"tracking_error"`` or ``"rec_neg_err"``.
 
-    An indicator that dims with depolarization is censored on the online offsets only: a dimmer
-    raster frame is real signal there. One that brightens is censored on the raster recNegErr.
+    With ``"auto"`` the indicator's polarity decides. One that dims with depolarization is
+    censored on the tracking error (registered position of the raster frames), because a dimmer
+    frame can be signal there. One that brightens is censored on the raster recNegErr.
     """
     if not bool(params["motion_censor_enable"]):
         return "none"
@@ -620,7 +621,7 @@ def resolve_motion_censor_source(params: Mapping[str, object]) -> str:
     if source != "auto":
         return source
     _, direction, _ = _resolve_direction(str(params["indicator_name"]), str(params["indicator_direction"]))
-    return "raster" if direction == "increases" else "online"
+    return "rec_neg_err" if direction == "increases" else "tracking_error"
 
 
 def write_raster_qc(
@@ -630,10 +631,17 @@ def write_raster_qc(
     with h5py.File(filename, "a") as handle:
         group = handle.require_group(f"{path_name}/frame_info/raster_qc/source_{source_idx + 1}")
         group.attrs["recording"] = source_name
-        group.attrs["rule"] = "GIAnT discard_frames on recNegErr; each line takes its nearest frame"
+        group.attrs["rule"] = str(info["rule"])
+        group.attrs["threshold"] = float(info["threshold"])
+        group.attrs["meaning"] = (
+            "discard is the rule's verdict per registered frame; each line takes its nearest frame. "
+            "tracking_error: tracking_error_px (distance of motion_row/motion_col from the trial's "
+            "median, pixels) above threshold. rec_neg_err: GIAnT discard_frames, normalized above "
+            "threshold. Both series are stored whichever rule decided."
+        )
         group.create_dataset("frame_line", data=np.asarray(info["line"], dtype=np.float64))
-        group.create_dataset("rec_neg_err", data=np.asarray(info["rec_neg_err"], dtype=np.float64))
-        group.create_dataset("normalized", data=np.asarray(info["normalized"], dtype=np.float64))
+        for name in ("rec_neg_err", "normalized", "motion_row", "motion_col", "tracking_error_px"):
+            group.create_dataset(name, data=np.asarray(info[name], dtype=np.float64))
         group.create_dataset("discard", data=np.asarray(info["discard"], dtype=np.uint8))
         group.create_dataset("frame_trial", data=np.asarray(info["trial"], dtype=np.int32) + 1)
         trials = info["trials"]
@@ -842,7 +850,7 @@ def voltage(
     censor_source = resolve_motion_censor_source(params)
     registration = (
         read_registration(str(params["motion_raster_registration"]) or trial_table_path)
-        if censor_source == "raster"
+        if censor_source in ("tracking_error", "rec_neg_err")
         else []
     )
     output_dir = Path(str(params["output_dir"])) if params["output_dir"] else trial_table_dir / "Voltage"
@@ -1141,8 +1149,8 @@ def voltage(
                                 RuntimeWarning,
                                 stacklevel=2,
                             )
-                    if censor_source == "raster":
-                        print("[voltage]   Applying raster (recNegErr) motion censoring...", flush=True)
+                    if censor_source in ("tracking_error", "rec_neg_err"):
+                        print(f"[voltage]   Applying raster motion censoring ({censor_source})...", flush=True)
                         recording = Path(str(source_name).replace("\\", "/")).name
                         raster_mask, raster_missing, raster_info = raster_line_mask(
                             [
@@ -1152,6 +1160,7 @@ def voltage(
                             ],
                             stream.total_lines,
                             params,
+                            censor_source,
                         )
                         censored = (
                             raster_mask | raster_missing
@@ -1180,7 +1189,7 @@ def voltage(
                         path_summary["motion"].append(
                             {
                                 "source": source_name,
-                                "censor_source": "raster",
+                                "censor_source": censor_source,
                                 "fraction_censored": float(censored[used].mean()) if used.size else 0.0,
                                 "fraction_missing_qc": float(raster_missing[used].mean()) if used.size else 0.0,
                                 "registration_trials": len(raster_info["trials"]),

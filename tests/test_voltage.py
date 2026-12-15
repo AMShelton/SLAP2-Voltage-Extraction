@@ -358,18 +358,19 @@ class TestVoltageRoiDiscoveryContract:
 
 
 class TestMotionCensorSource:
-    """Which signal censors is decided by the indicator; raster QC comes from a GIAnT registration."""
+    """What censors is decided by the indicator; raster QC comes from a GIAnT registration."""
 
     @pytest.mark.parametrize(
         ("overrides", "expected"),
         [
             ({"motion_censor_enable": False, "indicator_name": "ASAP8"}, "none"),
-            ({"indicator_name": "ASAP7"}, "online"),
-            ({"indicator_name": "ASAP8"}, "raster"),
-            ({"indicator_name": "x", "indicator_direction": "decreases"}, "online"),
-            ({"indicator_name": "x", "indicator_direction": "increases"}, "raster"),
-            ({"indicator_name": "ASAP7", "motion_censor_source": "raster"}, "raster"),
-            ({"indicator_name": "ASAP8", "motion_censor_source": "online"}, "online"),
+            ({"indicator_name": "ASAP7"}, "tracking_error"),
+            ({"indicator_name": "ASAP8"}, "rec_neg_err"),
+            ({"indicator_name": "x", "indicator_direction": "decreases"}, "tracking_error"),
+            ({"indicator_name": "x", "indicator_direction": "increases"}, "rec_neg_err"),
+            ({"indicator_name": "ASAP7", "motion_censor_source": "rec_neg_err"}, "rec_neg_err"),
+            ({"indicator_name": "ASAP8", "motion_censor_source": "tracking_error"}, "tracking_error"),
+            ({"indicator_name": "ASAP7", "motion_censor_source": "online"}, "online"),
         ],
     )
     def test_source_follows_the_indicator_unless_set(self, tmp_path: Path, overrides, expected) -> None:
@@ -401,9 +402,13 @@ class TestMotionCensorSource:
             centres = np.arange(5, 400, 10)
             rec_neg_err = np.full(centres.size, 0.02)
             rec_neg_err[20:22] = 0.3  # frames centred on lines 205 and 215
+            row = np.zeros(centres.size)
+            row[5:8] = 3.0  # frames centred on lines 55, 65, 75 sit 3 px from the rest
             (work_dir / "motion_correction").mkdir()
             with h5py.File(work_dir / "motion_correction" / "E1T1DMD1_ALIGNMENTDATA.h5", "w") as handle:
                 handle["recNegErr"] = rec_neg_err.reshape(1, -1)
+                handle["motionDSr"] = row.reshape(-1, 1)
+                handle["motionDSc"] = np.zeros((centres.size, 1))
                 handle["DSframes"] = centres.astype(np.float64).reshape(1, -1)
                 handle["alignHz"] = np.asarray([[100.0]])
         return work_dir
@@ -435,6 +440,24 @@ class TestMotionCensorSource:
             qc = frame["raster_qc/source_1"]
             assert qc["discard"][()].sum() == 2 and qc["frame_line"].shape == (40,)
             assert qc["trial_alignment_read"][()].tolist() == [1]
+            assert qc.attrs["rule"] == "rec_neg_err" and qc.attrs["threshold"] == 2.0
+
+    def test_dimming_indicator_is_censored_on_tracking_error(self, tmp_path: Path, write_int16) -> None:
+        work_dir = self._session(tmp_path / "work", write_int16)
+
+        with self._run(tmp_path, work_dir, indicator_name="ASAP7") as handle:
+            frame = handle["Path1/frame_info"]
+            censor = frame["motion_censor"][0, :].astype(bool)
+            dff = handle["Path1/sources/temporal/dff"][:, 0, 0]
+
+            # The three displaced frames (lines 51..80), not the two dim ones (lines 201..220).
+            assert np.flatnonzero(censor).tolist() == list(range(50, 80))
+            assert not frame["motion_qc_missing"][0, :].any()
+            assert np.array_equal(np.isnan(dff), censor)
+            qc = frame["raster_qc/source_1"]
+            assert qc.attrs["rule"] == "tracking_error" and qc.attrs["threshold"] == 2.0
+            np.testing.assert_allclose(qc["tracking_error_px"][()][[4, 5, 8]], [0.0, 3.0, 0.0])
+            assert qc["normalized"][()][20] > 2.0
 
     @pytest.mark.parametrize(("policy", "censored"), [("censor", True), ("keep", False)])
     def test_missing_raster_qc_is_recorded_and_follows_the_policy(
@@ -451,16 +474,19 @@ class TestMotionCensorSource:
             assert frame["motion_censor"][0, :].any() == censored
             assert frame["raster_qc/source_1/trial_alignment_read"][()].tolist() == [0]
 
-    def test_dimming_indicator_does_not_read_the_registration(self, tmp_path: Path, write_int16) -> None:
+    def test_no_registration_is_read_when_censoring_is_off(self, tmp_path: Path, write_int16) -> None:
         work_dir = self._session(tmp_path / "work", write_int16, alignment=False)
 
         with self._run(tmp_path, work_dir, indicator_name="ASAP7", motion_censor_enable=False) as handle:
             assert "motion_censor" not in handle["Path1/frame_info"]
             assert "raster_qc" not in handle["Path1/frame_info"]
-            assert "var_factor" in handle["Path1/sources/temporal"]
 
-    def test_variance_mode_none_writes_no_factor(self, tmp_path: Path, write_int16) -> None:
+    def test_variance_factor_is_written_only_when_asked(self, tmp_path: Path, write_int16) -> None:
         work_dir = self._session(tmp_path / "work", write_int16)
 
-        with self._run(tmp_path, work_dir, motion_censor_enable=False, variance_mode="none") as handle:
+        with self._run(tmp_path, work_dir, motion_censor_enable=False) as handle:
             assert "var_factor" not in handle["Path1/sources/temporal"]
+        with self._run(
+            tmp_path, work_dir, motion_censor_enable=False, variance_mode="kernel", overwrite=True
+        ) as handle:
+            assert "var_factor" in handle["Path1/sources/temporal"]

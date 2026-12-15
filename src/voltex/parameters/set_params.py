@@ -35,7 +35,7 @@ def _voltage_defaults() -> dict[str, object]:
         "precision": "single",
         # "kernel": also store the variance factor of every sample (sources/temporal/var_factor),
         # from the sums of the kernel and of its square over the samples it used. "none": do not.
-        "variance_mode": "kernel",
+        "variance_mode": "none",
         # Folder holding the raw .dat files. Empty: the folder stored in the trial table.
         "data_dir": "",
         "output_dir": "",

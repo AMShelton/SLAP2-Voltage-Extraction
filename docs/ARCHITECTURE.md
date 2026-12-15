@@ -54,28 +54,31 @@ The full SLAP2 binary reader is external. Normal operation imports a compatible 
 
 ## Motion censoring: which signal, by indicator
 
-`motion_censor_enable` turns censoring on. `motion_censor_source` chooses the signal:
+`motion_censor_source` selects what censors. Two of the rules read a GIAnT registration of the raster ROIs; one reads the line headers.
 
 | Value | Signal | Rule |
 | --- | --- | --- |
-| `online` | x/y offsets in the line headers | `compute_motion_censor` |
-| `raster` | `recNegErr` of a GIAnT registration of the raster ROIs | `raster_censor.discard_frames`, a port of GIAnT's rule |
-| `auto` (default) | `online` when the indicator dims with depolarization (ASAP7), `raster` when it brightens (ASAP8) | |
+| `tracking_error` | `motionDSr`/`motionDSc` of the registration: where each raster frame sits relative to its template, in pixels | a frame farther than `motion_tracking_thresh_px` (2.0) from the trial's median position is censored |
+| `rec_neg_err` | `recNegErr` of the registration: how much dimmer than its template a frame is | `raster_censor.discard_frames`, a port of GIAnT's rule, with `motion_rec_neg_err_thresh` (2.0, GIAnT's default; a normalized value, not pixels) |
+| `online` | x/y offsets in the line headers | `compute_motion_censor`, with `motion_thresh` (2.5, normalized) |
+| `auto` (default) | `tracking_error` when the indicator dims with depolarization (ASAP7), `rec_neg_err` when it brightens (ASAP8) | |
 
-`recNegErr` measures how much dimmer than its template a registered frame is. For an indicator that dims with depolarization a dimmer frame is real signal, so that indicator is censored on the online offsets only.
+The raster frames are stored in the coordinates of the DMD pattern, and the online correction moves that pattern. A registered frame's position is therefore the motion the online correction did not follow: the tracking error. Motion that was followed online does not appear in it and is not censored. For an indicator that dims with depolarization a dimmer frame can be signal, so that indicator is censored on position only.
 
-Nothing is registered here. Register the raster ROIs with GIAnT first (`giant trial-table`, `giant register`, or MATLAB `MultiRoiRegistration`); it writes one `*_ALIGNMENTDATA.h5` per trial and path and lists them in its `trial_table.h5` (`motion_correction/fn_adata`). `motion_raster_registration` names that trial table or its folder; empty means the trial table given to `voltage`.
+The tracking error is measured from the trial's median position, because a registration template has no absolute origin. A constant offset between the pattern and the sample over a whole trial is not visible to it. The rule is per frame, with no padding; `motion_discard_initial_s` applies.
 
-Each line takes the verdict of the frame whose centre (`DSframes`) is nearest. The rule runs per trial, as in GIAnT, with `motion_thresh`, `motion_median_window_s`, `motion_pad_s`, `motion_discard_initial_s` and `motion_raster_scale_floor`. Two properties carried over from GIAnT: the median is zero-padded, so the first frames of a trial are flagged more easily, and a trial shorter than half the median window is flagged whole.
+Registration: `voltex.registration.register_raster_rois` (GIAnT-Python's `MultiRoiRegistration`, see below), `giant register`, the GIAnT Code Ocean capsule or MATLAB `MultiRoiRegistration` all write the same files: one `*_ALIGNMENTDATA.h5` per trial and path, listed in `trial_table.h5` (`motion_correction/fn_adata`). `motion_raster_registration` names that trial table or its folder; empty means the trial table given to `voltage`.
 
-A sample has *no raster QC* when no registered trial covers its line, the alignment file is absent or unreadable, or its frame's normalized `recNegErr` is NaN (a NaN also blanks the median windows that hold it). Such samples are written to `frame_info/motion_qc_missing` and are censored or kept according to `motion_missing_qc` (`censor` by default); they are never counted as passed. A table with no registration at all is an error.
+Each line takes the verdict of the frame whose centre (`DSframes`) is nearest. The `rec_neg_err` rule runs per trial, as in GIAnT, with `motion_median_window_s`, `motion_pad_s`, `motion_discard_initial_s` and `motion_raster_scale_floor`. Two properties carried over from GIAnT: the median is zero-padded, so the first frames of a trial are flagged more easily, and a trial shorter than half the median window is flagged whole.
 
-Written per path: `frame_info/motion_censor`, `frame_info/motion_qc_missing`, and `frame_info/raster_qc/source_<n>/` with the frame lines, `recNegErr`, its normalized value, the per-frame verdict and the alignment files, so a different threshold can be applied later without the raw data.
+A sample has *no raster QC* when no registered trial covers its line, the alignment file is absent or unreadable, or the rule's value for its frame is NaN (for `rec_neg_err` a NaN also blanks the median windows that hold it). Such samples are written to `frame_info/motion_qc_missing` and are censored or kept according to `motion_missing_qc` (`censor` by default); they are never counted as passed. A table with no registration at all is an error. GIAnT's own `registrationFailed` flag of a trial is stored and not acted on.
+
+Written per path: `frame_info/motion_censor`, `frame_info/motion_qc_missing`, and `frame_info/raster_qc/source_<n>/` with the frame lines, both rules' series for every frame (`motion_row`, `motion_col`, `tracking_error_px`; `rec_neg_err`, `normalized`), the verdict of the rule in use, the rule and threshold as attributes, and the alignment files. Either rule, or a different threshold, can be applied later without the raw data.
 
 ## Variance factor (`variance_mode`)
 
-With `variance_mode = "kernel"` (default) `sources/temporal/var_factor` holds, for every sample of `raw_f`, the factor `v` in `Var[raw_f] = g * raw_f * v`, where `g` is the variance of a raw sample divided by its mean. It follows GIAnT-Python #89: with `F1` and `F2` the sums of the kernel and of its square over the visits of a superpixel inside the kernel window, and `e` the expected brightness of the superpixel,
+With `variance_mode = "kernel"` `sources/temporal/var_factor` holds, for every sample of `raw_f`, the factor `v` in `Var[raw_f] = g * raw_f * v`, where `g` is the variance of a raw sample divided by its mean. It follows GIAnT-Python #89: with `F1` and `F2` the sums of the kernel and of its square over the visits of a superpixel inside the kernel window, and `e` the expected brightness of the superpixel,
 
     v = sum(e) * sum(share^2 * e * F2) / (sum(e * F1) * sum(share * e * F1))
 
-For one superpixel this is `F2 / F1^2`, the reciprocal of the effective number of samples. Because an ROI is read on a fixed set of lines of the scan cycle, `v` changes with the line of the cycle; dividing a trace's deviations by `sqrt(v)` removes that part of the scan-phase pattern of its noise. `raw_f`, `f0` and `dff` are not changed by this option, and nothing is filtered. `variance_mode = "none"` leaves the dataset out.
+For one superpixel this is `F2 / F1^2`, the reciprocal of the effective number of samples. Because an ROI is read on a fixed set of lines of the scan cycle, `v` changes with the line of the cycle; dividing a trace's deviations by `sqrt(v)` removes that part of the scan-phase pattern of its noise. `raw_f`, `f0` and `dff` are not changed by this option, and nothing is filtered. `variance_mode = "none"` (default) leaves the dataset out.

@@ -1,11 +1,23 @@
 """Motion censoring from a GIAnT registration of the raster ROIs.
 
-GIAnT (MATLAB ``MultiRoiRegistration``/``StripRegistration``, GIAnT-Python
-``giant register``) writes one ``*_ALIGNMENTDATA.h5`` per trial and path with
-``recNegErr``: per registered frame, how much dimmer than its template the
-frame is. A frame that lost signal to motion stands out; for an indicator that
-brightens with depolarization that is not confounded with activity. The rule
-here is GIAnT's ``discard_frames``. Nothing is registered here.
+GIAnT (MATLAB ``MultiRoiRegistration``, GIAnT-Python ``giant register``, or
+:func:`voltex.registration.register_raster_rois`) writes one
+``*_ALIGNMENTDATA.h5`` per trial and path. Two rules read it:
+
+``tracking_error``
+    ``motionDSr``/``motionDSc`` are where each registered frame sits relative
+    to its template, in pixels. The frames are in the coordinates of the DMD
+    pattern, which the online correction moves, so this is the motion the
+    online correction did *not* follow. A frame farther than a threshold from
+    the trial's median position is censored. It does not depend on brightness,
+    so it is the rule for an indicator that dims with depolarization.
+
+``rec_neg_err``
+    ``recNegErr`` is how much dimmer than its template a frame is; the rule is
+    GIAnT's ``discard_frames``. For an indicator that brightens with
+    depolarization a dim frame is not activity.
+
+Nothing is registered here.
 """
 
 from __future__ import annotations
@@ -89,6 +101,15 @@ def discard_frames(
     return discard, normalized
 
 
+def tracking_error(motion_row: Any, motion_col: Any) -> np.ndarray:
+    """Lateral distance (pixels) of every frame from the trial's median position."""
+    row = np.asarray(motion_row, dtype=np.float64).ravel()
+    col = np.asarray(motion_col, dtype=np.float64).ravel()
+    if not row.size or np.isnan(row).all() or np.isnan(col).all():
+        return np.full(row.size, np.nan)
+    return np.hypot(row - np.nanmedian(row), col - np.nanmedian(col))
+
+
 def _text(value: object) -> str:
     item = np.asarray(value, dtype=object).ravel()
     item = item[0] if item.size else ""
@@ -146,32 +167,50 @@ def read_registration(trial_table: str | Path) -> list[dict[str, object]]:
     return trials
 
 
-def _read_alignment(filename: str) -> tuple[np.ndarray, np.ndarray, float]:
+def _read_alignment(filename: str) -> dict[str, Any]:
+    """Frame centres, alignHz and the per-frame series; a series the file lacks is all NaN."""
     with h5py.File(filename, "r") as handle:
-        rec_neg_err = np.asarray(handle["recNegErr"][()], dtype=np.float64).ravel()
         centres = np.asarray(handle["DSframes"][()], dtype=np.float64).ravel()
-        align_hz = float(np.asarray(handle["alignHz"][()]).ravel()[0])
-    if rec_neg_err.size != centres.size or not centres.size:
-        raise ValueError("recNegErr and DSframes differ in length or are empty")
-    return rec_neg_err, centres, align_hz
+        if not centres.size:
+            raise ValueError("DSframes is empty")
+        out: dict[str, Any] = {
+            "centres": centres,
+            "align_hz": float(np.asarray(handle["alignHz"][()]).ravel()[0]),
+        }
+        for key, name in (("rec_neg_err", "recNegErr"), ("motion_row", "motionDSr"), ("motion_col", "motionDSc")):
+            values = (
+                np.asarray(handle[name][()], dtype=np.float64).ravel()
+                if name in handle
+                else np.full(centres.size, np.nan)
+            )
+            if values.size != centres.size:
+                raise ValueError(f"{name} and DSframes differ in length")
+            out[key] = values
+    return out
 
 
 def raster_line_mask(
     trials: Sequence[Mapping[str, object]],
     total_lines: int,
     params: Mapping[str, object],
+    rule: str,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
     """Censor mask and missing-QC mask for every line of one recording of one path.
 
-    ``trials`` are the registration's trials of that recording (see :func:`read_registration`).
-    Each line takes the verdict of the frame whose centre (``DSframes``, one-based line) is
-    nearest. A line is *missing* when no registered trial covers it, its alignment file cannot be
-    read, it lies more than one frame spacing from any frame centre, or its frame's normalized
-    recNegErr is NaN. Missing is reported apart from the mask and is never counted as passed.
+    ``trials`` are the registration's trials of that recording (see :func:`read_registration`);
+    ``rule`` is ``"tracking_error"`` or ``"rec_neg_err"``. Each line takes the verdict of the
+    frame whose centre (``DSframes``, one-based line) is nearest. A line is *missing* when no
+    registered trial covers it, its alignment file cannot be read, it lies more than one frame
+    spacing from any frame centre, or the rule's value for its frame is NaN. Missing is reported
+    apart from the mask and is never counted as passed. Both rules' values are returned for every
+    frame, whichever rule decides, so the other can be applied later without the raw data.
     """
+    if rule not in ("tracking_error", "rec_neg_err"):
+        raise ValueError(f"unknown raster censoring rule {rule!r}")
     mask = np.zeros(total_lines, dtype=bool)
     missing = np.ones(total_lines, dtype=bool)
-    frames: dict[str, list[np.ndarray]] = {k: [] for k in ("line", "rec_neg_err", "normalized", "discard", "trial")}
+    names = ("line", "rec_neg_err", "normalized", "motion_row", "motion_col", "tracking_error_px", "discard", "trial")
+    frames: dict[str, list[np.ndarray]] = {name: [] for name in names}
     summary = []
     for trial in trials:
         first = max(1, int(trial["first_line"]))
@@ -187,37 +226,56 @@ def raster_line_mask(
         if last < first or not trial["alignment_file"]:
             continue
         try:
-            rec_neg_err, centres, align_hz = _read_alignment(str(trial["alignment_file"]))
+            data = _read_alignment(str(trial["alignment_file"]))
         except (OSError, KeyError, ValueError):
             continue
-        discard, normalized = discard_frames(
-            rec_neg_err,
+        centres, align_hz = data["centres"], data["align_hz"]
+        by_brightness, normalized = discard_frames(
+            data["rec_neg_err"],
             align_hz,
-            float(params["motion_thresh"]),
+            float(params["motion_rec_neg_err_thresh"]),
             float(params["motion_discard_initial_s"]),
             median_window_s=float(params["motion_median_window_s"]),
             pad_s=float(params["motion_pad_s"]),
             scale_floor=float(params["motion_raster_scale_floor"]),
         )
+        distance = tracking_error(data["motion_row"], data["motion_col"])
+        if rule == "tracking_error":
+            value = distance
+            with np.errstate(invalid="ignore"):
+                discard = distance > float(params["motion_tracking_thresh_px"])
+            discard[: math.ceil(float(params["motion_discard_initial_s"]) * align_hz)] = True
+        else:
+            value, discard = normalized, by_brightness
         lines = np.arange(first, last + 1, dtype=np.float64)
         nearest = np.clip(np.searchsorted((centres[:-1] + centres[1:]) / 2, lines), 0, centres.size - 1)
         spacing = float(np.median(np.diff(centres))) if centres.size > 1 else np.inf
         uncovered = np.abs(lines - centres[nearest]) > spacing
         mask[first - 1 : last] = discard[nearest] & ~uncovered
-        missing[first - 1 : last] = ~np.isfinite(normalized[nearest]) | uncovered
+        missing[first - 1 : last] = ~np.isfinite(value[nearest]) | uncovered
         entry.update(read=True, frames=int(centres.size), align_hz=align_hz)
-        frames["line"].append(centres)
-        frames["rec_neg_err"].append(rec_neg_err)
-        frames["normalized"].append(normalized)
-        frames["discard"].append(discard.astype(np.float64))
-        frames["trial"].append(np.full(centres.size, int(trial["trial"]), dtype=np.float64))
+        for name, values in (
+            ("line", centres),
+            ("rec_neg_err", data["rec_neg_err"]),
+            ("normalized", normalized),
+            ("motion_row", data["motion_row"]),
+            ("motion_col", data["motion_col"]),
+            ("tracking_error_px", distance),
+            ("discard", discard.astype(np.float64)),
+            ("trial", np.full(centres.size, int(trial["trial"]), dtype=np.float64)),
+        ):
+            frames[name].append(values)
     metrics: dict[str, object] = {
         name: (np.concatenate(parts) if parts else np.zeros(0)) for name, parts in frames.items()
     }
+    metrics["rule"] = rule
+    metrics["threshold"] = float(
+        params["motion_tracking_thresh_px" if rule == "tracking_error" else "motion_rec_neg_err_thresh"]
+    )
     metrics["trials"] = summary
     metrics["fraction_censored"] = float(mask.mean()) if total_lines else 0.0
     metrics["fraction_missing"] = float(missing.mean()) if total_lines else 0.0
     return mask, missing, metrics
 
 
-__all__ = ["discard_frames", "raster_line_mask", "read_registration"]
+__all__ = ["discard_frames", "raster_line_mask", "read_registration", "tracking_error"]

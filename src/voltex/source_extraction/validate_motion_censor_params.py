@@ -53,7 +53,7 @@ def validate_motion_censor_params(
         result["motion_censor_enable"], "motion_censor_enable"
     )
     for name, choices in (
-        ("motion_censor_source", ("auto", "online", "raster")),
+        ("motion_censor_source", ("auto", "online", "tracking_error", "rec_neg_err")),
         ("motion_missing_qc", ("censor", "keep")),
     ):
         value = str(result[name]).strip().lower()
@@ -65,6 +65,8 @@ def validate_motion_censor_params(
         "motion_pixel_size_um",
         "motion_median_window_s",
         "motion_thresh",
+        "motion_tracking_thresh_px",
+        "motion_rec_neg_err_thresh",
         "motion_scale_floor_um",
         "motion_raster_scale_floor",
     ):
