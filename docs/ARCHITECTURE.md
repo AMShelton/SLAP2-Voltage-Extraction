@@ -75,6 +75,16 @@ A sample has *no raster QC* when no registered trial covers its line, the alignm
 
 Written per path: `frame_info/motion_censor`, `frame_info/motion_qc_missing`, and `frame_info/raster_qc/source_<n>/` with the frame lines, both rules' series for every frame (`motion_row`, `motion_col`, `tracking_error_px`; `rec_neg_err`, `normalized`), the verdict of the rule in use, the rule and threshold as attributes, and the alignment files. Either rule, or a different threshold, can be applied later without the raw data.
 
+## Raster registration (`voltex.registration`)
+
+`register_raster_rois(trial_table)` runs GIAnT's `MultiRoiRegistration` (GIAnT-Python `register_multiroi`) on a session. GIAnT-Python is a dependency of the `registration` extra, pinned to one commit in `pyproject.toml`; its code is not copied into this package. The registration that VoltEX runs is therefore the registration of the GIAnT pipeline at that commit, and its output can be exchanged with a registration made by `giant register` or by the GIAnT Code Ocean capsule.
+
+The session's trial table is not changed. A copy in `raster_registration/` beside it points at the raw data (found even when the session was moved; `data_dir` overrides) and at that folder; GIAnT registers the copy and writes `raster_registration/motion_correction/*_ALIGNMENTDATA.h5`. `read_registration` uses a trial table's own `motion_correction` when it has one, else `raster_registration/` beside it. Trials already registered with the same settings are kept, so a run that was interrupted resumes.
+
+`process_voltage` calls it when the censoring rule needs a registration and none is found. `voltage` itself never registers.
+
+GIAnT-Python and VoltEX name the same reader (`slap2-utils`) from two forks; `[tool.uv] override-dependencies` installs one copy (the one VoltEX is tested against) for both.
+
 ## Variance factor (`variance_mode`)
 
 With `variance_mode = "kernel"` `sources/temporal/var_factor` holds, for every sample of `raw_f`, the factor `v` in `Var[raw_f] = g * raw_f * v`, where `g` is the variance of a raw sample divided by its mean. It follows GIAnT-Python #89: with `F1` and `F2` the sums of the kernel and of its square over the visits of a superpixel inside the kernel window, and `e` the expected brightness of the superpixel,

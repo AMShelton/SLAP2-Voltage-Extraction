@@ -22,6 +22,14 @@ With pip:
 python -m pip install .
 ```
 
+Motion censoring from the raster ROIs needs them registered. To register from VoltEX, install the `registration` extra, which adds GIAnT-Python (and PyTorch) at a fixed commit:
+
+```bash
+uv sync --group dev --extra registration
+```
+
+Without it, VoltEX still reads a registration made by GIAnT elsewhere.
+
 The low-level SLAP2 binary reader is provided by the `slap2-utils` dependency. Public functions also accept injected reader factories for testing and specialized deployments.
 
 ## Python API
@@ -35,6 +43,17 @@ summary, trial_table, params = process_voltage(
     "/path/to/slap2/session",
     "/path/to/output",
 )
+```
+
+With motion censoring on (`asap7_params()`, `asap8_params()`), `process_voltage` registers the raster ROIs first when the session has no registration. To do that step alone, or to use a registration made by the GIAnT pipeline:
+
+```python
+from voltex.registration import register_raster_rois
+
+registration = register_raster_rois("/path/to/output")          # writes output/raster_registration/
+summary = voltage("/path/to/output", params)                     # finds it
+# a GIAnT registration made elsewhere, for example by its Code Ocean capsule:
+summary = voltage("/path/to/output", {**params, "motion_raster_registration": "/path/to/giant/results"})
 ```
 
 The headless workflow processes all discovered acquisition files by default.

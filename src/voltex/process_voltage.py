@@ -13,7 +13,8 @@ from .parameters.options_gui import options_gui
 from .parameters.set_params import set_params
 from .io import load_struct_from_h5
 from .exceptions import Slap2VoltageError
-from .voltage import ReaderFactory, voltage
+from .source_extraction.raster_censor import read_registration
+from .voltage import ReaderFactory, resolve_motion_censor_source, voltage
 
 
 def _error(code: str, message: str) -> Slap2VoltageError:
@@ -91,6 +92,9 @@ def process_voltage(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, object]]:
     """Build/reuse a trial table, configure parameters, and run extraction.
 
+    When motion censoring needs a registration of the raster ROIs and the session has none, the
+    raster ROIs are registered first (:func:`voltex.registration.register_raster_rois`).
+
     ``use_all_files`` defaults to true because the Python workflow is
     headless. ``existing_trial_table`` accepts ``"reuse"``, ``"rebuild"``,
     or ``"cancel"``. ``option_updates`` is passed
@@ -160,6 +164,17 @@ def process_voltage(
             "Voltage output already exists: "
             f"{expected_voltage_path}. Enable overwrite or change output_dir/output_filename.",
         )
+
+    if resolve_motion_censor_source(voltage_params) in ("tracking_error", "rec_neg_err"):
+        registered = str(voltage_params["motion_raster_registration"]) or trial_table_path
+        try:
+            read_registration(registered)
+        except Slap2VoltageError:
+            if voltage_params["motion_raster_registration"]:
+                raise
+            from .registration import register_raster_rois
+
+            register_raster_rois(trial_table_path, data_dir=str(voltage_params["data_dir"]))
 
     summary = voltage(
         trial_table_path,

@@ -33,6 +33,9 @@ import numpy as np
 from ..exceptions import Slap2VoltageError
 from ..io import load_struct_from_h5
 
+REGISTRATION_FOLDER = "raster_registration"
+"""Where ``voltex.registration.register_raster_rois`` puts a registration, beside the trial table."""
+
 
 def _medfilt1_zeropad(values: np.ndarray, window: int) -> np.ndarray:
     """MATLAB ``medfilt1(x, n)``: zeros beyond both ends; even ``n`` uses ``x(k-n/2 : k+n/2-1)``."""
@@ -117,7 +120,11 @@ def _text(value: object) -> str:
 
 
 def read_registration(trial_table: str | Path) -> list[dict[str, object]]:
-    """Trials of a GIAnT registration: path, recording, line range and alignment file of each."""
+    """Trials of a GIAnT registration: path, recording, line range and alignment file of each.
+
+    ``trial_table`` lists the registration itself (``motion_correction/fn_adata``), or has a
+    ``raster_registration`` folder beside it whose trial table does.
+    """
     path = Path(trial_table)
     if path.is_dir():
         path = path / "trial_table.h5"
@@ -127,10 +134,15 @@ def read_registration(trial_table: str | Path) -> list[dict[str, object]]:
         )
     table = load_struct_from_h5(path)
     registration = table.get("motion_correction")
+    own = path.parent / REGISTRATION_FOLDER / "trial_table.h5"
+    if not isinstance(registration, Mapping) and own.is_file() and own != path:
+        return read_registration(own)
     if not isinstance(registration, Mapping) or "fn_adata" not in registration:
         raise Slap2VoltageError(
             "Voltage:RasterRegistrationNotFound",
-            f"{path} has no motion_correction/fn_adata: the raster ROIs were not registered with GIAnT.",
+            f"{path} has no motion_correction/fn_adata: the raster ROIs are not registered. Register "
+            "them with voltex.registration.register_raster_rois (or process_voltage, which does it), "
+            "or name a GIAnT registration in motion_raster_registration.",
         )
     info = table["slap2_info"]
     filenames = np.asarray(table["filename"], dtype=object)
@@ -278,4 +290,4 @@ def raster_line_mask(
     return mask, missing, metrics
 
 
-__all__ = ["discard_frames", "raster_line_mask", "read_registration", "tracking_error"]
+__all__ = ["REGISTRATION_FOLDER", "discard_frames", "raster_line_mask", "read_registration", "tracking_error"]

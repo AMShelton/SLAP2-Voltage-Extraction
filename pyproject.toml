@@ -17,9 +17,21 @@ dependencies = [
     "tifffile>=2024.9.20",
 ]
 
+[project.optional-dependencies]
+# Raster registration (voltex.registration): GIAnT-Python's MultiRoiRegistration, at a fixed commit.
+registration = [
+    "giant-python @ git+https://github.com/AllenNeuralDynamics/GIAnT-Python.git@0c178c1",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=8.3",
+]
+
+[tool.uv]
+# GIAnT-Python asks for the same reader from another fork and branch; one copy serves both.
+override-dependencies = [
+    "slap2-utils @ git+https://github.com/rcpeene/SLAP2_Utils.git@15f9735",
 ]
 
 [tool.setuptools.packages.find]
