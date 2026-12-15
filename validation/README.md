@@ -23,3 +23,16 @@ python validation/validate_voltage_output.py \
 Optional legacy benchmark inputs may use v7.3 MAT/HDF5 encoding. Those readers exist solely for compatibility with established validation datasets.
 
 Run `--help` for all available comparison and export options.
+
+## Comparison with a MATLAB run
+
+`compare_with_matlab.py` runs the pipeline on a whole session with the parameters stored in a MATLAB-written `experiment_summary.h5` and compares every sample of `raw_f`, `f0` and `dff`, and the static fields, with that file. The Python summary is written to a folder you name, not next to the data.
+
+```bash
+python validation/compare_with_matlab.py \
+  /path/to/trial_table.h5 \
+  /path/to/Voltage/experiment_summary.h5 \
+  /path/to/scratch
+```
+
+Add the folder that holds the `.dat` files as a fourth argument when the session was moved after its trial table was built; the table stores the old path. The same folder can be given to `voltage` as the `data_dir` parameter.

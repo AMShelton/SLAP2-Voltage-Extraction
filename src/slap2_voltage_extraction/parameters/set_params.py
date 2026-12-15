@@ -27,10 +27,14 @@ def _voltage_defaults() -> dict[str, object]:
         "f0_percentile": 50,
         "f0_bin_s": 5,
         "f0_smooth_s": 180,
+        # use_parallel / n_workers: threads that compute ROIs within each block of cycles.
         "use_parallel": True,
         "n_workers": 4,
+        # Unused since extraction reads each file once for all ROIs; kept so existing presets load.
         "max_concurrent_rois": 2,
         "precision": "single",
+        # Folder holding the raw .dat files. Empty: the folder stored in the trial table.
+        "data_dir": "",
         "output_dir": "",
         "output_filename": "VoltageSummary.h5",
         "overwrite": False,
@@ -186,6 +190,7 @@ def _validate_voltage_params(params: Mapping[str, object]) -> dict[str, object]:
     )
     result["f0_method"] = _choice(result["f0_method"], {"robust", "static"}, "f0_method")
     result["precision"] = _choice(result["precision"], {"single", "double"}, "precision")
+    result["data_dir"] = str(result["data_dir"])
     result["output_dir"] = str(result["output_dir"])
     result["output_filename"] = str(result["output_filename"])
     if not result["output_filename"].strip():

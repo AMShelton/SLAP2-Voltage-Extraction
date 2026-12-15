@@ -2,14 +2,14 @@
 
 For compatibility with established consumers, path names are ``Path1`` based,
 trial-table line bounds are one-based and inclusive, and temporal data
-are stored with shape ``(n_rois, 1, n_samples)``. Python implementation details
-use zero-based indices and half-open slices.
+have dimensions ``(n_rois, 1, n_samples)`` stored column-major, which h5py
+reads as ``(n_samples, 1, n_rois)``. Python implementation details use
+zero-based indices and half-open slices.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 import re
 import time
@@ -21,11 +21,13 @@ import numpy as np
 
 from .parameters.set_params import set_params
 from .io import load_struct_from_h5, save_struct_to_h5
-from .trace import Trace
+from .trace import Trace, TraceStream
 from .source_extraction import (
     compute_source_motion_mask,
     compute_voltage_dff,
     compute_voltage_f0,
+    online_motion_record,
+    online_motion_sample_lines,
 )
 from .exceptions import Slap2VoltageError
 
@@ -182,7 +184,17 @@ def infer_analysis_epochs(trial_table: Mapping[str, Any], filenames: np.ndarray)
     return result
 
 
-def resolve_data_dir(trial_table: Mapping[str, Any], trial_table_dir: Path) -> Path:
+def resolve_data_dir(trial_table: Mapping[str, Any], trial_table_dir: Path, override: str = "") -> Path:
+    """Folder of the raw files: ``override`` if given, else the trial table's, else beside the table.
+
+    The trial table stores an absolute path from the machine that built it, which is stale once a
+    session folder is moved or seen through another drive mapping.
+    """
+    if override:
+        folder = Path(override)
+        if not folder.is_dir():
+            raise _error("Voltage:MissingDataDir", f"data_dir is not a folder: {folder}")
+        return folder
     data_dir = trial_table.get("datadr", "")
     if isinstance(data_dir, np.ndarray) and data_dir.size == 1:
         data_dir = data_dir.item()
@@ -202,7 +214,11 @@ def resolve_data_file_path(data_dir: Path, trial_table_dir: Path, filename: str)
     for candidate in candidates:
         if candidate.is_file():
             return candidate
-    raise _error("Voltage:MissingDataFile", f"Could not find raw SLAP2 file: {filename}")
+    raise _error(
+        "Voltage:MissingDataFile",
+        f"Could not find raw SLAP2 file {filename} in {data_dir} or beside the trial table. "
+        "If the session was moved, set the data_dir parameter to the folder that holds the .dat files.",
+    )
 
 
 def build_acquisition_roi_mask(roi: object, n_rows: int, n_cols: int, source_roi_idx: int) -> np.ndarray:
@@ -326,13 +342,19 @@ def resolve_sample_rate_hz(multi_data_files: object) -> float:
     return rate
 
 
-def resolve_z_depth(multi_data_files: object) -> float:
+_FAST_Z_PLACEHOLDER = -10203.0
+
+
+def resolve_z_depth(multi_data_files: object, z_idx: int = 0) -> float:
     values = multi_data_files.hDataFiles[0].fastZs  # type: ignore[attr-defined]
     if values is None or not np.asarray(values).size:
         metadata = multi_data_files.metaData  # type: ignore[attr-defined]
         values = metadata.AcquisitionContainer.ParsePlan.get("zs", [])
     array = np.asarray(values, dtype=np.float64).reshape(-1)
-    return float(array[0]) if array.size else float("nan")
+    # slap2_utils puts a placeholder before the planes of old-format metadata.
+    if array.size and array[0] == _FAST_Z_PLACEHOLDER:
+        array = array[1:]
+    return float(array[z_idx]) if 0 <= z_idx < array.size else float("nan")
 
 
 def get_geometry_meta(multi_data_files: object) -> dict[str, Any]:
@@ -413,12 +435,21 @@ def compute_trial_offsets(lengths: object) -> tuple[np.ndarray, int]:
 
 
 def _create_dataset(handle: h5py.File, path: str, value: object, dtype: object) -> h5py.Dataset:
+    """Write ``value`` in the column-major interchange layout.
+
+    ``value`` has the dimensions of the established contract (for example
+    ``(n_rois, 1, n_rows, n_cols)``). Files of this contract store arrays
+    column-major (``row_major=0``), so h5py sees the axes reversed.
+    """
+
     parent, name = path.rsplit("/", 1)
     group = handle.require_group(parent)
     array = np.asarray(value, dtype=dtype)
     if array.ndim == 0:
         array = array.reshape(1, 1)
-    return group.create_dataset(name, data=array, dtype=dtype)
+    elif array.ndim == 1:
+        array = array.reshape(-1, 1)
+    return group.create_dataset(name, data=array.T, dtype=dtype)
 
 
 def initialize_path_output(
@@ -444,18 +475,19 @@ def initialize_path_output(
         _create_dataset(handle, f"{path_name}/frame_info/trial_epoch", trial_epoch.reshape(-1, 1), np.int32)
         if total_samples:
             frame = handle.require_group(f"{path_name}/frame_info")
+            # Column-major interchange layout: a (total_samples, 1) vector is (1, total_samples) in h5py.
             line_dataset = frame.create_dataset(
-                "frame_line_idxs", (total_samples, 1), dtype=np.int32, chunks=(chunk_samples, 1)
+                "frame_line_idxs", (1, total_samples), dtype=np.int32, chunks=(1, chunk_samples)
             )
             epoch_dataset = frame.create_dataset(
-                "sample_epoch", (total_samples, 1), dtype=np.int32, chunks=(chunk_samples, 1)
+                "sample_epoch", (1, total_samples), dtype=np.int32, chunks=(1, chunk_samples)
             )
             if bool(params["motion_censor_enable"]):
                 frame.create_dataset(
                     "motion_censor",
-                    (total_samples, 1),
+                    (1, total_samples),
                     dtype=np.uint8,
-                    chunks=(chunk_samples, 1),
+                    chunks=(1, chunk_samples),
                     fillvalue=0,
                 )
             for trial_index, length in enumerate(trial_lengths):
@@ -469,8 +501,8 @@ def initialize_path_output(
                         f"Trial {trial_index + 1} line vector length mismatch.",
                     )
                 offset = int(trial_offsets[trial_index])
-                line_dataset[offset : offset + n, 0] = lines
-                epoch_dataset[offset : offset + n, 0] = int(trial_epoch[trial_index])
+                line_dataset[0, offset : offset + n] = lines
+                epoch_dataset[0, offset : offset + n] = int(trial_epoch[trial_index])
         n_rois = masks.shape[2]
         if not n_rois or not total_samples:
             return
@@ -500,11 +532,12 @@ def initialize_path_output(
         compression = "gzip" if int(params["h5_deflate"]) > 0 else None
         compression_opts = int(params["h5_deflate"]) if compression else None
         for name in ("raw_f", "f0", "dff"):
+            # (n_rois, 1, total_samples) in the contract; time is the first h5py axis.
             temporal.create_dataset(
                 name,
-                (n_rois, 1, total_samples),
+                (total_samples, 1, n_rois),
                 dtype=dtype,
-                chunks=(1, 1, chunk_samples),
+                chunks=(chunk_samples, 1, 1),
                 fillvalue=np.nan,
                 compression=compression,
                 compression_opts=compression_opts,
@@ -513,49 +546,6 @@ def initialize_path_output(
         dff.attrs["sign_convention"] = "Positive dff corresponds to positive membrane-voltage deflection."
         dff.attrs["indicator_direction"] = str(params["indicator_direction"])
         dff.attrs["indicator_name"] = str(params["indicator_name"])
-
-
-def _extract_one_roi(
-    multi_data_files: object, mask: np.ndarray, params: Mapping[str, object]
-) -> np.ndarray:
-    trace = Trace(multi_data_files, int(params["z_idx"]), int(params["ch_idx"]))
-    trace.set_pixel_idxs(mask, mask)
-    result = trace.process(int(params["trace_window_lines"]), int(params["trace_expected_window_lines"]))
-    return np.asarray(result[0] if isinstance(result, tuple) else result)
-
-
-def extract_roi_batch(
-    multi_data_files: object,
-    masks: np.ndarray,
-    batch: Sequence[int],
-    params: Mapping[str, object],
-) -> tuple[list[np.ndarray | None], list[str | None]]:
-    traces: list[np.ndarray | None] = [None] * len(batch)
-    errors: list[str | None] = [None] * len(batch)
-    if bool(params["use_parallel"]) and len(batch) > 1:
-        with ThreadPoolExecutor(max_workers=min(len(batch), int(params["n_workers"]))) as executor:
-            futures = {
-                executor.submit(_extract_one_roi, multi_data_files, masks[:, :, roi_index], params): slot
-                for slot, roi_index in enumerate(batch)
-            }
-            for future in as_completed(futures):
-                slot = futures[future]
-                try:
-                    traces[slot] = future.result()
-                except Exception as exc:  # retain all asynchronous ROI failures
-                    errors[slot] = repr(exc)
-    else:
-        for slot, roi_index in enumerate(batch):
-            try:
-                traces[slot] = _extract_one_roi(multi_data_files, masks[:, :, roi_index], params)
-            except Exception as exc:
-                errors[slot] = repr(exc)
-    return traces, errors
-
-
-def cast_trace(trace: object, precision: str) -> np.ndarray:
-    dtype = np.float64 if precision.lower() == "double" else np.float32
-    return np.asarray(trace, dtype=dtype).reshape(-1)
 
 
 def trials_are_contiguous_in_source_and_output(
@@ -578,55 +568,34 @@ def _valid_trials(trials: object, trial_lengths: np.ndarray) -> np.ndarray:
     return result[trial_lengths[result] > 0]
 
 
-def write_raw_source_slices(
-    filename: Path,
-    path_name: str,
-    trace: np.ndarray,
-    roi_idx: int,
+def write_raw_block(
+    dataset: h5py.Dataset,
+    block: np.ndarray,
+    block_first_line: int,
     trial_indices: object,
     first_line: np.ndarray,
     last_line: np.ndarray,
     trial_offsets: np.ndarray,
     trial_lengths: np.ndarray,
 ) -> int:
-    trials = _valid_trials(trial_indices, trial_lengths)
-    if not trials.size:
-        return 0
-    with h5py.File(filename, "a") as handle:
-        dataset = handle[f"{path_name}/sources/temporal/raw_f"]
-        if trials_are_contiguous_in_source_and_output(
-            trials, first_line, last_line, trial_offsets, trial_lengths
-        ):
-            n = int(np.sum(trial_lengths[trials]))
-            start = int(first_line[trials[0]]) - 1
-            stop = int(last_line[trials[-1]])
-            if start < 0 or stop > trace.size or stop < start:
-                raise _error(
-                    "Voltage:TraceTooShort",
-                    f"ROI{roi_idx + 1} contiguous source range is outside trace length {trace.size}.",
-                )
-            segment = trace[start:stop]
-            if segment.size != n:
-                raise _error("Voltage:TraceLengthMismatch", "Contiguous source block length mismatch.")
-            output_start = int(trial_offsets[trials[0]])
-            dataset[roi_idx, 0, output_start : output_start + n] = segment
-            return 1
-        writes = 0
-        for trial_index in trials:
-            n = int(trial_lengths[trial_index])
-            start = int(first_line[trial_index]) - 1
-            stop = int(last_line[trial_index])
-            if start < 0 or stop > trace.size or stop < start:
-                raise _error(
-                    "Voltage:TraceTooShort",
-                    f"ROI{roi_idx + 1} trial{trial_index + 1} range is outside trace length {trace.size}.",
-                )
-            segment = trace[start:stop]
-            if segment.size != n:
-                raise _error("Voltage:TraceLengthMismatch", "Trial source block length mismatch.")
-            output_start = int(trial_offsets[trial_index])
-            dataset[roi_idx, 0, output_start : output_start + n] = segment
-            writes += 1
+    """Write the lines of a ``(n_lines, n_rois)`` block that belong to the given trials.
+
+    ``block_first_line`` is the zero-based source line of the block's first row.
+    """
+
+    writes = 0
+    block_stop_line = block_first_line + block.shape[0]
+    for trial_index in _valid_trials(trial_indices, trial_lengths):
+        trial_first = int(first_line[trial_index]) - 1
+        trial_stop = int(last_line[trial_index])
+        lo, hi = max(trial_first, block_first_line), min(trial_stop, block_stop_line)
+        if lo >= hi:
+            continue
+        output_start = int(trial_offsets[trial_index]) + lo - trial_first
+        dataset[output_start : output_start + hi - lo, 0, :] = block[
+            lo - block_first_line : hi - block_first_line
+        ]
+        writes += 1
     return writes
 
 
@@ -655,7 +624,7 @@ def write_motion_mask_slices(
             if start < 0 or stop > line_mask.size or segment.size != n:
                 raise _error("Voltage:MotionMaskLengthMismatch", "Contiguous motion-mask length mismatch.")
             output_start = int(trial_offsets[trials[0]])
-            dataset[output_start : output_start + n, 0] = segment.astype(np.uint8)
+            dataset[0, output_start : output_start + n] = segment.astype(np.uint8)
             return
         for trial_index in trials:
             n = int(trial_lengths[trial_index])
@@ -668,62 +637,7 @@ def write_motion_mask_slices(
                     f"Trial{trial_index + 1} motion-mask length mismatch.",
                 )
             output_start = int(trial_offsets[trial_index])
-            dataset[output_start : output_start + n, 0] = segment.astype(np.uint8)
-
-
-def complete_epochs_for_source(
-    source_trials: object, valid_trials: np.ndarray, trial_epoch: np.ndarray
-) -> np.ndarray:
-    source = np.asarray(source_trials, dtype=np.int64).reshape(-1)
-    result: list[int] = []
-    for epoch_id in dict.fromkeys(trial_epoch[source].tolist()):
-        source_in_epoch = np.sort(source[trial_epoch[source] == epoch_id])
-        all_in_epoch = np.sort(valid_trials[trial_epoch[valid_trials] == epoch_id])
-        if np.array_equal(source_in_epoch, all_in_epoch):
-            result.append(int(epoch_id))
-    return np.asarray(result, dtype=np.int32)
-
-
-def append_unique_stable(values: list[int], additions: object) -> list[int]:
-    for value in np.asarray(additions).reshape(-1):
-        integer = int(value)
-        if integer not in values:
-            values.append(integer)
-    return values
-
-
-def concatenate_trace_trials(
-    trace: np.ndarray,
-    trials: object,
-    first_line: np.ndarray,
-    last_line: np.ndarray,
-    trial_lengths: np.ndarray,
-) -> np.ndarray:
-    selected = _valid_trials(trials, trial_lengths)
-    if not selected.size:
-        return np.empty(0, dtype=trace.dtype)
-    source_contiguous = all(
-        int(first_line[current]) == int(last_line[previous]) + 1
-        for previous, current in zip(selected[:-1], selected[1:], strict=True)
-    )
-    if source_contiguous:
-        start = int(first_line[selected[0]]) - 1
-        stop = int(last_line[selected[-1]])
-        if start < 0 or stop > trace.size or stop < start:
-            raise _error("Voltage:TraceTooShort", "Epoch source range is outside extracted trace.")
-        result = trace[start:stop]
-        if result.size != int(np.sum(trial_lengths[selected])):
-            raise _error("Voltage:TraceLengthMismatch", "Epoch contiguous source length mismatch.")
-        return result.reshape(-1)
-    pieces: list[np.ndarray] = []
-    for trial_index in selected:
-        start = int(first_line[trial_index]) - 1
-        stop = int(last_line[trial_index])
-        segment = trace[start:stop]
-        if start < 0 or stop > trace.size or segment.size != int(trial_lengths[trial_index]):
-            raise _error("Voltage:TraceLengthMismatch", "Trial source length mismatch.")
-        pieces.append(segment)
-    return np.concatenate(pieces)
+            dataset[0, output_start : output_start + n] = segment.astype(np.uint8)
 
 
 def write_derived_epoch(
@@ -747,8 +661,8 @@ def write_derived_epoch(
             raise _error("Voltage:DisjointEpoch", "Epoch trials are not contiguous on the output axis.")
     start = int(trial_offsets[selected[0]])
     with h5py.File(filename, "a") as handle:
-        handle[f"{path_name}/sources/temporal/f0"][roi_idx, 0, start : start + n_epoch] = f0
-        handle[f"{path_name}/sources/temporal/dff"][roi_idx, 0, start : start + n_epoch] = dff
+        handle[f"{path_name}/sources/temporal/f0"][start : start + n_epoch, 0, roi_idx] = f0
+        handle[f"{path_name}/sources/temporal/dff"][start : start + n_epoch, 0, roi_idx] = dff
 
 
 def transform_path_epochs(
@@ -778,11 +692,11 @@ def transform_path_epochs(
             started = time.perf_counter()
             with h5py.File(filename, "r") as handle:
                 raw = np.asarray(
-                    handle[f"{path_name}/sources/temporal/raw_f"][roi_idx, 0, start : start + n_epoch]
+                    handle[f"{path_name}/sources/temporal/raw_f"][start : start + n_epoch, 0, roi_idx]
                 ).reshape(-1)
                 censor = (
                     np.asarray(
-                        handle[f"{path_name}/frame_info/motion_censor"][start : start + n_epoch, 0],
+                        handle[f"{path_name}/frame_info/motion_censor"][0, start : start + n_epoch],
                         dtype=bool,
                     )
                     if bool(params["motion_censor_enable"])
@@ -817,17 +731,11 @@ def empty_timing() -> dict[str, float]:
         "raw_trace_s": 0.0,
         "raw_write_s": 0.0,
         "raw_h5_writes": 0.0,
-        "fallback_read_s": 0.0,
+        "derived_read_s": 0.0,
         "derived_compute_s": 0.0,
         "derived_write_s": 0.0,
         "total_s": 0.0,
     }
-
-
-def make_batches(items: object, batch_size: int) -> list[np.ndarray]:
-    values = np.asarray(items, dtype=np.int64).reshape(-1)
-    size = max(1, int(round(batch_size)))
-    return [values[start : start + size] for start in range(0, values.size, size)]
 
 
 def configure_parallel_pool(params: Mapping[str, object]) -> dict[str, object]:
@@ -872,7 +780,7 @@ def voltage(
     trial_table = load_struct_from_h5(trial_table_path)
     validate_trial_table(trial_table)
     trial_table_dir = trial_table_path.parent
-    data_dir = resolve_data_dir(trial_table, trial_table_dir)
+    data_dir = resolve_data_dir(trial_table, trial_table_dir, str(params["data_dir"]))
     output_dir = Path(str(params["output_dir"])) if params["output_dir"] else trial_table_dir / "Voltage"
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / str(params["output_filename"])
@@ -952,7 +860,7 @@ def voltage(
                 first_mdf, int(params["z_idx"]), int(params["ch_idx"])
             )
             sample_rate_hz = resolve_sample_rate_hz(first_mdf)
-            z_depth = resolve_z_depth(first_mdf)
+            z_depth = resolve_z_depth(first_mdf, int(params["z_idx"]))
             canonical_meta = get_geometry_meta(first_mdf)
             timing["metadata_s"] += time.perf_counter() - metadata_started
             n_rois = masks.shape[2]
@@ -1001,20 +909,10 @@ def voltage(
                 params = configure_parallel_pool(params)
                 summary["params"] = params
                 parallel_configured = True
-            all_epoch_ids = list(dict.fromkeys(analysis_epoch[path_idx, valid_trials].tolist()))
-            in_memory_epoch_ids: list[int] = []
-            for source_idx in range(len(unique_sources)):
-                source_trials = valid_trials[source_groups == source_idx]
-                append_unique_stable(
-                    in_memory_epoch_ids,
-                    complete_epochs_for_source(
-                        source_trials, valid_trials, analysis_epoch[path_idx]
-                    ),
-                )
-            fallback_epoch_ids = [value for value in all_epoch_ids if value not in in_memory_epoch_ids]
-            path_summary["in_memory_epoch_ids"] = np.asarray(in_memory_epoch_ids, dtype=np.int32)
-            path_summary["fallback_epoch_ids"] = np.asarray(fallback_epoch_ids, dtype=np.int32)
+            epoch_ids = list(dict.fromkeys(analysis_epoch[path_idx, valid_trials].tolist()))
+            path_summary["epoch_ids"] = np.asarray(epoch_ids, dtype=np.int32)
             path_summary["motion"] = []
+            workers = int(params["n_workers"]) if bool(params["use_parallel"]) else 1
             for source_idx, source_name in enumerate(unique_sources):
                 source_trials = valid_trials[source_groups == source_idx]
                 print(
@@ -1050,15 +948,90 @@ def voltage(
                         sample_rate_hz,
                         resolve_sample_rate_hz(mdf),
                     )
-                    complete_epoch_ids = complete_epochs_for_source(
-                        source_trials, valid_trials, analysis_epoch[path_idx]
+                    censor_lines = (
+                        online_motion_sample_lines(
+                            int(mdf.header["linesPerCycle"]),  # type: ignore[attr-defined]
+                            int(params["motion_samples_per_cycle"]),
+                        )
+                        if bool(params["motion_censor_enable"])
+                        else None
                     )
-                    epoch_masks: list[np.ndarray] = [
-                        np.zeros(0, dtype=bool) for _ in complete_epoch_ids
-                    ]
-                    if bool(params["motion_censor_enable"]):
-                        print("[voltage]   Reading and applying online motion censoring...", flush=True)
-                        motion_mask, motion_info = compute_source_motion_mask(mdf, params, sample_rate_hz)
+                    started = time.perf_counter()
+                    try:
+                        stream = TraceStream(
+                            mdf,
+                            masks,
+                            int(params["z_idx"]),
+                            int(params["ch_idx"]),
+                            int(params["trace_window_lines"]),
+                            int(params["trace_expected_window_lines"]),
+                            workers=workers,
+                            header_lines=censor_lines,
+                        )
+                    except Exception as exc:
+                        raise _error(
+                            "Voltage:ROIExtractionFailed",
+                            f"Path{path_idx + 1} could not plan ROI extraction for {source_name}: {exc!r}",
+                        ) from exc
+                    last_needed = int(np.max(last_line[path_idx, source_trials]))
+                    if last_needed > stream.total_lines:
+                        raise _error(
+                            "Voltage:TraceTooShort",
+                            f"Path{path_idx + 1} trials of {source_name} reach line {last_needed}; "
+                            f"the recording has {stream.total_lines}.",
+                        )
+                    print(
+                        f"[voltage]   Extracting {n_rois} ROI(s) from {stream.num_cycles} cycle(s)...",
+                        flush=True,
+                    )
+                    # One open handle with room for a chunk of every ROI, so each chunk is written once.
+                    cache_bytes = max(
+                        64 * 1024 * 1024,
+                        2 * n_rois * int(params["h5_chunk_samples"]) * (8 if params["precision"] == "double" else 4),
+                    )
+                    write_seconds = 0.0
+                    with h5py.File(output_path, "a", rdcc_nbytes=cache_bytes, rdcc_nslots=100_003) as handle:
+                        dataset = handle[f"{path_name}/sources/temporal/raw_f"]
+                        blocks = iter(stream)
+                        while True:
+                            try:
+                                block_first_line, block = next(blocks)
+                            except StopIteration:
+                                break
+                            except Exception as exc:
+                                raise _error(
+                                    "Voltage:ROIExtractionFailed",
+                                    f"Path{path_idx + 1} ROI extraction failed for {source_name}: {exc!r}",
+                                ) from exc
+                            write_started = time.perf_counter()
+                            timing["raw_h5_writes"] += write_raw_block(
+                                dataset,
+                                block,
+                                block_first_line,
+                                source_trials,
+                                first_line[path_idx],
+                                last_line[path_idx],
+                                trial_offsets,
+                                trial_num_samples[path_idx],
+                            )
+                            write_seconds += time.perf_counter() - write_started
+                    timing["raw_write_s"] += write_seconds
+                    timing["raw_trace_s"] += time.perf_counter() - started - write_seconds
+                    if censor_lines is not None:
+                        # Offsets were decoded from the blocks read above; no second pass over the files.
+                        print("[voltage]   Applying online motion censoring...", flush=True)
+                        motion = online_motion_record(
+                            stream.x_offset_pix.reshape(-1),
+                            stream.y_offset_pix.reshape(-1),
+                            stream.z_offset_um.reshape(-1),
+                            censor_lines,
+                            stream.lines_per_cycle,
+                            stream.num_cycles,
+                            sample_rate_hz,
+                        )
+                        motion_mask, motion_info = compute_source_motion_mask(
+                            mdf, params, sample_rate_hz, motion
+                        )
                         write_motion_mask_slices(
                             output_path,
                             path_name,
@@ -1069,17 +1042,6 @@ def voltage(
                             trial_offsets,
                             trial_num_samples[path_idx],
                         )
-                        for slot, epoch_id in enumerate(complete_epoch_ids):
-                            epoch_trials = source_trials[
-                                analysis_epoch[path_idx, source_trials] == epoch_id
-                            ]
-                            epoch_masks[slot] = concatenate_trace_trials(
-                                motion_mask.astype(np.float32),
-                                epoch_trials,
-                                first_line[path_idx],
-                                last_line[path_idx],
-                                trial_num_samples[path_idx],
-                            ) > 0.5
                         path_summary["motion"].append(
                             {
                                 "source": source_name,
@@ -1099,101 +1061,27 @@ def voltage(
                                 RuntimeWarning,
                                 stacklevel=2,
                             )
-                    batches = make_batches(np.arange(n_rois), int(params["max_concurrent_rois"]))
-                    for batch_idx, batch in enumerate(batches):
-                        first_roi = int(batch[0]) + 1
-                        last_roi = int(batch[-1]) + 1
-                        print(
-                            f"[voltage]   ROI batch {batch_idx + 1}/{len(batches)} "
-                            f"(ROIs {first_roi}-{last_roi} of {n_rois})...",
-                            flush=True,
-                        )
-                        started = time.perf_counter()
-                        traces, errors = extract_roi_batch(mdf, masks, batch, params)
-                        timing["raw_trace_s"] += time.perf_counter() - started
-                        for slot, roi_idx_value in enumerate(batch):
-                            roi_idx = int(roi_idx_value)
-                            if errors[slot] is not None or traces[slot] is None:
-                                raise _error(
-                                    "Voltage:ROIExtractionFailed",
-                                    f"Path{path_idx + 1} ROI{roi_idx + 1} failed for {source_name}: {errors[slot]}",
-                                )
-                            trace = cast_trace(traces[slot], str(params["precision"]))
-                            started = time.perf_counter()
-                            timing["raw_h5_writes"] += write_raw_source_slices(
-                                output_path,
-                                path_name,
-                                trace,
-                                roi_idx,
-                                source_trials,
-                                first_line[path_idx],
-                                last_line[path_idx],
-                                trial_offsets,
-                                trial_num_samples[path_idx],
-                            )
-                            timing["raw_write_s"] += time.perf_counter() - started
-                            for epoch_slot, epoch_id in enumerate(complete_epoch_ids):
-                                epoch_trials = source_trials[
-                                    analysis_epoch[path_idx, source_trials] == epoch_id
-                                ]
-                                raw_epoch = concatenate_trace_trials(
-                                    trace,
-                                    epoch_trials,
-                                    first_line[path_idx],
-                                    last_line[path_idx],
-                                    trial_num_samples[path_idx],
-                                )
-                                started = time.perf_counter()
-                                raw_for_derived = raw_epoch.copy()
-                                censor = epoch_masks[epoch_slot]
-                                if censor.size and np.any(censor):
-                                    raw_for_derived[censor] = np.nan
-                                f0, _ = compute_voltage_f0(raw_for_derived, sample_rate_hz, params)
-                                dff, _ = compute_voltage_dff(
-                                    raw_for_derived,
-                                    f0,
-                                    params["indicator_name"],
-                                    params["indicator_direction"],
-                                    params["precision"],
-                                )
-                                if censor.size and np.any(censor):
-                                    f0[censor] = np.nan
-                                    dff[censor] = np.nan
-                                timing["derived_compute_s"] += time.perf_counter() - started
-                                started = time.perf_counter()
-                                write_derived_epoch(
-                                    output_path,
-                                    path_name,
-                                    roi_idx,
-                                    epoch_trials,
-                                    trial_offsets,
-                                    trial_num_samples[path_idx],
-                                    f0,
-                                    dff,
-                                )
-                                timing["derived_write_s"] += time.perf_counter() - started
                 finally:
                     _close(mdf)
-            if fallback_epoch_ids:
-                print(
-                    f"[voltage] Path {path_idx + 1}/{n_paths}: computing "
-                    f"{len(fallback_epoch_ids)} fallback epoch(s)...",
-                    flush=True,
-                )
-                fallback = transform_path_epochs(
-                    output_path,
-                    path_name,
-                    n_rois,
-                    analysis_epoch[path_idx],
-                    trial_offsets,
-                    trial_num_samples[path_idx],
-                    sample_rate_hz,
-                    params,
-                    fallback_epoch_ids,
-                )
-                timing["fallback_read_s"] += fallback["read_s"]
-                timing["derived_compute_s"] += fallback["compute_s"]
-                timing["derived_write_s"] += fallback["write_s"]
+            print(
+                f"[voltage] Path {path_idx + 1}/{n_paths}: computing F0 and dF/F for "
+                f"{len(epoch_ids)} epoch(s)...",
+                flush=True,
+            )
+            derived = transform_path_epochs(
+                output_path,
+                path_name,
+                n_rois,
+                analysis_epoch[path_idx],
+                trial_offsets,
+                trial_num_samples[path_idx],
+                sample_rate_hz,
+                params,
+                epoch_ids,
+            )
+            timing["derived_read_s"] += derived["read_s"]
+            timing["derived_compute_s"] += derived["compute_s"]
+            timing["derived_write_s"] += derived["write_s"]
             timing["total_s"] = time.perf_counter() - path_started
             summary["timing"]["path"][path_idx] = timing
             path_summary["timing"] = timing

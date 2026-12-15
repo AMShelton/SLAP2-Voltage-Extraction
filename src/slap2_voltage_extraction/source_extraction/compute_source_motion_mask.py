@@ -14,15 +14,22 @@ def compute_source_motion_mask(
     multi_data_files: object,
     params: Mapping[str, object] | None,
     line_rate_hz: float,
+    motion: Mapping[str, object] | None = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
-    """Compute a line-resolution motion-censor mask for one SLAP2 source."""
+    """Compute a line-resolution motion-censor mask for one SLAP2 source.
+
+    ``motion`` is the record of offsets already read from the line headers
+    (as :func:`read_source_online_motion` returns it); without it the headers
+    are read through ``multi_data_files``.
+    """
 
     options = validate_motion_censor_params(params)
-    motion = read_source_online_motion(
-        multi_data_files,
-        int(options["motion_samples_per_cycle"]),
-        line_rate_hz,
-    )
+    if motion is None:
+        motion = read_source_online_motion(
+            multi_data_files,
+            int(options["motion_samples_per_cycle"]),
+            line_rate_hz,
+        )
     sample_mask, info = compute_motion_censor(
         motion["x"],
         motion["y"],

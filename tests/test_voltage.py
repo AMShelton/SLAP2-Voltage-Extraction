@@ -66,7 +66,8 @@ class FakeMultiDataFiles:
             "linesPerCycle": 8,
         }
         self.lineSuperPixelIDs = [np.asarray([5], dtype=np.uint32) for _ in range(8)]
-        self.lineFastZIdxs = np.zeros(8, dtype=np.int64)
+        # slap2_utils convention: one-based plane number of each line, 0 for none.
+        self.lineFastZIdxs = np.ones(8, dtype=np.int64)
         # Public positions use the established one-based int16 sample contract.
         self.lineDataStartIdxs = np.arange(1, 9, dtype=np.int64)
         replacement = 1 if "no_voltage" in path.name.lower() else 5
@@ -86,6 +87,23 @@ class FakeMultiDataFiles:
 
     def __exit__(self, *_: object) -> None:
         self.close()
+
+
+@pytest.mark.parametrize(
+    ("fast_zs", "z_idx", "expected"),
+    [
+        ([12.5], 0, 12.5),
+        # slap2_utils lists a placeholder before the planes of old-format metadata.
+        ([-10203, -65.125], 0, -65.125),
+        ([-10203, 229.0, 231.0], 1, 231.0),
+    ],
+)
+def test_resolve_z_depth_skips_the_reader_placeholder(
+    fast_zs: list[float], z_idx: int, expected: float
+) -> None:
+    reader = type("Reader", (), {"hDataFiles": [DataFile("a.dat", np.asarray(fast_zs), [])]})()
+
+    assert voltage_module.resolve_z_depth(reader, z_idx) == expected
 
 
 def params(output_dir: Path, **overrides: object) -> dict[str, object]:
@@ -179,8 +197,7 @@ class TestVoltage:
         assert path_summary["total_samples"] == 8
         np.testing.assert_array_equal(path_summary["trial_num_samples"], [8])
         np.testing.assert_array_equal(path_summary["trial_epoch"], [1])
-        np.testing.assert_array_equal(path_summary["in_memory_epoch_ids"], [1])
-        assert np.asarray(path_summary["fallback_epoch_ids"]).size == 0
+        np.testing.assert_array_equal(path_summary["epoch_ids"], [1])
         assert output_path.is_file()
 
         with h5py.File(output_path, "r") as handle:
@@ -196,7 +213,12 @@ class TestVoltage:
             f0 = handle["/Path1/sources/temporal/f0"][...]
             dff = handle["/Path1/sources/temporal/dff"][...]
             assert raw.dtype == np.float32
-            assert raw.shape == f0.shape == dff.shape == (1, 1, 8)
+            # (n_rois, 1, n_samples) stored column-major: time is the first h5py axis.
+            assert raw.shape == f0.shape == dff.shape == (8, 1, 1)
+            assert handle["/Path1/frame_info/frame_line_idxs"].shape == (1, 8)
+            assert handle["/Path1/frame_info/trial_num_frames"].shape == (1, 1)
+            assert handle["/Path1/sources/spatial/profiles"].shape == (2, 2, 1, 1)
+            assert handle["/Path1/sources/spatial/coords"].shape == (3, 1)
             assert np.all(np.isfinite(raw))
             assert np.min(raw) > 0
             np.testing.assert_allclose(f0, np.full_like(f0, np.median(raw)), atol=1e-5, rtol=0)
@@ -222,6 +244,27 @@ class TestVoltage:
         summary = voltage(work_dir, params(output_dir))
 
         assert Path(summary["trial_table_path"]) == work_dir / "trial_table.h5"
+
+    def test_data_dir_parameter_finds_data_that_was_moved(self, tmp_path: Path, write_int16) -> None:
+        work_dir = tmp_path / "work"
+        moved = tmp_path / "moved"
+        output_dir = tmp_path / "output"
+        for folder in (work_dir, moved, output_dir):
+            folder.mkdir()
+        write_trial_table(work_dir, "source.dat", 1, 4)  # stores work_dir as the data folder
+        write_int16(str(moved / "source.dat"), np.arange(20, 36, dtype=np.int16))
+
+        with pytest.raises(Exception) as caught:
+            voltage(work_dir, params(output_dir))
+        assert_error_code(caught.value, "Voltage:MissingDataFile")
+
+        with pytest.raises(Exception) as caught:
+            voltage(work_dir, params(output_dir, data_dir=str(tmp_path / "absent")))
+        assert_error_code(caught.value, "Voltage:MissingDataDir")
+
+        summary = voltage(work_dir, params(output_dir, data_dir=str(moved)))
+
+        assert Path(summary["output_path"]).is_file()
 
     def test_existing_output_is_preserved_without_overwrite(self, tmp_path: Path) -> None:
         work_dir = tmp_path / "work"

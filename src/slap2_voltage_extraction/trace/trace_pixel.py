@@ -22,6 +22,23 @@ def _same_convolution(values: np.ndarray, kernel: np.ndarray) -> np.ndarray:
     return np.asarray(full[start : start + values.size], dtype=np.float32)
 
 
+def _same_boxcar_sum(values: np.ndarray, width: int) -> np.ndarray:
+    """Sum of ``values`` in a centered window of ``width``, zero beyond the ends.
+
+    Computed from one cumulative sum, so the cost does not grow with ``width``.
+    """
+
+    n = values.size
+    cumulative = np.concatenate(([0.0], np.cumsum(values, dtype=np.float64)))
+    # MATLAB lineage: conv(x, ones(width, 1), 'same') takes the centre of the full
+    # convolution from floor(width / 2); an even window reaches one line further ahead.
+    start = width // 2
+    positions = np.arange(n, dtype=np.int64) + start
+    upper = np.minimum(positions + 1, n)
+    lower = np.clip(positions - width + 1, 0, n)
+    return np.asarray(cumulative[upper] - cumulative[lower], dtype=np.float32)
+
+
 @dataclass
 class TracePixel:
     file_names: list[str] = field(default_factory=list)
@@ -43,22 +60,25 @@ class TracePixel:
         offsets = np.asarray(self.byte_offsets, dtype=np.int64).reshape(-1)
         for filename in self.file_names:
             path = Path(filename)
-            nbytes = path.stat().st_size
-            cycle_starts = np.arange(
-                self.first_cycle_offset_bytes,
-                nbytes,
-                self.bytes_per_cycle,
-                dtype=np.int64,
+            # MATLAB lineage: only complete cycles of a file are read.
+            cycles = max(
+                0, (path.stat().st_size - self.first_cycle_offset_bytes) // self.bytes_per_cycle
             )
-            column = np.empty((offsets.size, cycle_starts.size), dtype=np.float32)
-            with path.open("rb") as stream:
-                for offset_index, offset in enumerate(offsets):
-                    for cycle_index, cycle_start in enumerate(cycle_starts):
-                        stream.seek(int(cycle_start + offset - 2))
-                        sample = np.frombuffer(stream.read(2), dtype="<i2", count=1)
-                        value = sample[0] if sample.size else 0
-                        # MATLAB lineage: int16 minimum is the acquisition sentinel and maps to zero.
-                        column[offset_index, cycle_index] = 0 if value == np.iinfo(np.int16).min else value
+            if not cycles or not offsets.size:
+                columns.append(np.zeros((offsets.size, cycles), dtype=np.float32))
+                continue
+            samples = np.memmap(path, dtype="<i2", mode="r")
+            # MATLAB lineage: byte_offsets retain the reader's one-based int16 position.
+            first = (self.first_cycle_offset_bytes + offsets - 2) // 2
+            positions = (
+                np.arange(cycles, dtype=np.int64)[:, None] * (self.bytes_per_cycle // 2)
+                + first[None, :]
+            )
+            values = np.asarray(samples[positions])  # visited in file order
+            del samples
+            column = values.T.astype(np.float32)
+            # MATLAB lineage: int16 minimum is the acquisition sentinel and maps to zero.
+            column[values.T == np.iinfo(np.int16).min] = 0
             columns.append(column)
         self.data = np.concatenate(columns, axis=1) if columns else np.empty((offsets.size, 0), dtype=np.float32)
         self.is_loaded = True
@@ -72,7 +92,6 @@ class TracePixel:
             empty = np.empty(0, dtype=np.float32)
             return empty.copy(), empty.copy(), empty.copy(), empty.copy()
         temporal = _kernel(window_width_lines)
-        expected_kernel = np.ones(expected_window_width_lines, dtype=np.float32)
         sum_weighted: np.ndarray | None = None
         sum_expected: np.ndarray | None = None
         sum_expected_weighted: np.ndarray | None = None
@@ -88,12 +107,12 @@ class TracePixel:
                 pixel.super_pixel_num_pixels_selected / pixel.super_pixel_num_pixels
             )
             weighted = _same_convolution(flattened, temporal * spatial_weight)
-            expected = _same_convolution(flattened, expected_kernel)
+            expected = _same_boxcar_sum(flattened, expected_window_width_lines)
             sampled = np.zeros_like(line_data)
             sampled[np.asarray(pixel.line_idxs, dtype=np.int64), :] = 1
             # MATLAB lineage: the sampling mask follows the same column-major acquisition order.
             sampled_flat = sampled.reshape(-1, order="F")
-            expected_count = _same_convolution(sampled_flat, expected_kernel)
+            expected_count = _same_boxcar_sum(sampled_flat, expected_window_width_lines)
             expected = expected / (expected_count + np.finfo(np.float32).eps)
             temp_weights = _same_convolution(sampled_flat, temporal)
             sum_weighted = weighted if sum_weighted is None else sum_weighted + weighted

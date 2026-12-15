@@ -63,7 +63,8 @@ def mapping_source() -> FakeMultiDataFiles:
             np.asarray([6, 1], dtype=np.uint32),
             np.asarray([1], dtype=np.uint32),
         ],
-        lineFastZIdxs=np.asarray([0, 0, 1, 0]),
+        # slap2_utils convention: one-based plane number of each line, 0 for none.
+        lineFastZIdxs=np.asarray([1, 1, 2, 1]),
         lineDataStartIdxs=np.asarray([1, 10, 20, 30]),
     )
 
@@ -85,7 +86,7 @@ def processing_source(filename: Path) -> FakeMultiDataFiles:
             np.asarray([1], dtype=np.uint32),
             np.asarray([1], dtype=np.uint32),
         ],
-        lineFastZIdxs=np.asarray([0, 0]),
+        lineFastZIdxs=np.asarray([1, 1]),
         lineDataStartIdxs=np.asarray([1, 3]),
     )
 
@@ -126,8 +127,10 @@ class TestTrace:
     def test_logical_maps_and_transposed_map_match_numeric_indices(self) -> None:
         from_maps = Trace(mapping_source())
         from_lists = Trace(mapping_source())
+        # Maps are [dmdPixelsPerRow, dmdPixelsPerColumn] and numbered column-major, as
+        # MATLAB find() does: pixel index = x + dmdPixelsPerRow * y.
         raster_map = np.zeros((3, 2), dtype=bool)
-        raster_map[0, [0, 1]] = True
+        raster_map[[0, 1], 0] = True
         integration_map = np.zeros((3, 2), dtype=bool)
         integration_map[0, 0] = True
 
@@ -136,6 +139,25 @@ class TestTrace:
 
         np.testing.assert_array_equal(from_maps.pixel_idxs, from_lists.pixel_idxs)
         np.testing.assert_array_equal(from_maps.super_pixel_ids, from_lists.super_pixel_ids)
+
+    def test_logical_map_numbering_is_column_major(self) -> None:
+        trace = Trace(mapping_source())
+        raster_map = np.zeros((3, 2), dtype=bool)
+        raster_map[2, 0] = True  # x = 2, y = 0 -> 2
+        raster_map[0, 1] = True  # x = 0, y = 1 -> 3
+
+        trace.set_pixel_idxs(raster_map, [])
+
+        np.testing.assert_array_equal(trace.pixel_idxs, np.asarray([2, 3], dtype=np.uint32))
+
+    def test_lines_of_other_planes_and_unassigned_lines_are_skipped(self) -> None:
+        source = mapping_source()
+        source.lineFastZIdxs = np.asarray([1, 0, 2, 1])
+        trace = Trace(source, z_idx=0)
+
+        trace.set_pixel_idxs([0, 1], [])
+
+        np.testing.assert_array_equal(trace.trace_pixels[0].line_idxs, np.asarray([0, 3], dtype=np.uint32))
 
     def test_incorrect_logical_map_size_fails(self) -> None:
         with pytest.raises((AssertionError, ValueError)):
