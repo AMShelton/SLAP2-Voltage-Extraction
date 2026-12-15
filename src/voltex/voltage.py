@@ -30,6 +30,8 @@ from .source_extraction import (
     online_motion_sample_lines,
 )
 from .exceptions import Slap2VoltageError
+from .source_extraction.compute_voltage_dff import _resolve_direction
+from .source_extraction.raster_censor import raster_line_mask, read_registration
 
 try:
     from slap2_utils import MultiDataFiles as MultiDataFiles  # type: ignore[import-not-found]
@@ -531,7 +533,8 @@ def initialize_path_output(
         dtype = np.float64 if params["precision"] == "double" else np.float32
         compression = "gzip" if int(params["h5_deflate"]) > 0 else None
         compression_opts = int(params["h5_deflate"]) if compression else None
-        for name in ("raw_f", "f0", "dff"):
+        names = ("raw_f", "f0", "dff") + (("var_factor",) if params["variance_mode"] == "kernel" else ())
+        for name in names:
             # (n_rois, 1, total_samples) in the contract; time is the first h5py axis.
             temporal.create_dataset(
                 name,
@@ -541,6 +544,12 @@ def initialize_path_output(
                 fillvalue=np.nan,
                 compression=compression,
                 compression_opts=compression_opts,
+            )
+        if "var_factor" in temporal:
+            temporal["var_factor"].attrs["meaning"] = (
+                "Var[raw_f] = g * raw_f * var_factor for samples whose variance is g times their mean; "
+                "sum of the squared kernel over the samples used, over the squared sum of the kernel, "
+                "pooled over superpixels by expected brightness."
             )
         dff = temporal["dff"]
         dff.attrs["sign_convention"] = "Positive dff corresponds to positive membrane-voltage deflection."
@@ -599,6 +608,50 @@ def write_raw_block(
     return writes
 
 
+def resolve_motion_censor_source(params: Mapping[str, object]) -> str:
+    """``"none"``, ``"online"`` or ``"raster"``; with ``"auto"`` the indicator's polarity decides.
+
+    An indicator that dims with depolarization is censored on the online offsets only: a dimmer
+    raster frame is real signal there. One that brightens is censored on the raster recNegErr.
+    """
+    if not bool(params["motion_censor_enable"]):
+        return "none"
+    source = str(params["motion_censor_source"])
+    if source != "auto":
+        return source
+    _, direction, _ = _resolve_direction(str(params["indicator_name"]), str(params["indicator_direction"]))
+    return "raster" if direction == "increases" else "online"
+
+
+def write_raster_qc(
+    filename: Path, path_name: str, source_idx: int, source_name: str, info: Mapping[str, Any]
+) -> None:
+    """Per-frame raster QC of one recording, kept so the mask can be recomputed without the raw data."""
+    with h5py.File(filename, "a") as handle:
+        group = handle.require_group(f"{path_name}/frame_info/raster_qc/source_{source_idx + 1}")
+        group.attrs["recording"] = source_name
+        group.attrs["rule"] = "GIAnT discard_frames on recNegErr; each line takes its nearest frame"
+        group.create_dataset("frame_line", data=np.asarray(info["line"], dtype=np.float64))
+        group.create_dataset("rec_neg_err", data=np.asarray(info["rec_neg_err"], dtype=np.float64))
+        group.create_dataset("normalized", data=np.asarray(info["normalized"], dtype=np.float64))
+        group.create_dataset("discard", data=np.asarray(info["discard"], dtype=np.uint8))
+        group.create_dataset("frame_trial", data=np.asarray(info["trial"], dtype=np.int32) + 1)
+        trials = info["trials"]
+        group.create_dataset("trial", data=np.asarray([t["trial"] + 1 for t in trials], dtype=np.int32))
+        group.create_dataset(
+            "trial_alignment_read", data=np.asarray([t["read"] for t in trials], dtype=np.uint8)
+        )
+        group.create_dataset(
+            "trial_registration_failed",
+            data=np.asarray([t["registration_failed"] for t in trials], dtype=np.uint8),
+        )
+        group.create_dataset(
+            "trial_alignment_file",
+            data=np.asarray([t["alignment_name"] for t in trials], dtype=object),
+            dtype=h5py.string_dtype(),
+        )
+
+
 def write_motion_mask_slices(
     filename: Path,
     path_name: str,
@@ -608,12 +661,17 @@ def write_motion_mask_slices(
     last_line: np.ndarray,
     trial_offsets: np.ndarray,
     trial_lengths: np.ndarray,
+    dataset_name: str = "motion_censor",
 ) -> None:
     trials = _valid_trials(trial_indices, trial_lengths)
     if not trials.size:
         return
     with h5py.File(filename, "a") as handle:
-        dataset = handle[f"{path_name}/frame_info/motion_censor"]
+        frame = handle[f"{path_name}/frame_info"]
+        if dataset_name not in frame:
+            like = frame["motion_censor"]
+            frame.create_dataset(dataset_name, like.shape, dtype=np.uint8, chunks=like.chunks, fillvalue=0)
+        dataset = frame[dataset_name]
         if trials_are_contiguous_in_source_and_output(
             trials, first_line, last_line, trial_offsets, trial_lengths
         ):
@@ -781,6 +839,12 @@ def voltage(
     validate_trial_table(trial_table)
     trial_table_dir = trial_table_path.parent
     data_dir = resolve_data_dir(trial_table, trial_table_dir, str(params["data_dir"]))
+    censor_source = resolve_motion_censor_source(params)
+    registration = (
+        read_registration(str(params["motion_raster_registration"]) or trial_table_path)
+        if censor_source == "raster"
+        else []
+    )
     output_dir = Path(str(params["output_dir"])) if params["output_dir"] else trial_table_dir / "Voltage"
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / str(params["output_filename"])
@@ -953,9 +1017,10 @@ def voltage(
                             int(mdf.header["linesPerCycle"]),  # type: ignore[attr-defined]
                             int(params["motion_samples_per_cycle"]),
                         )
-                        if bool(params["motion_censor_enable"])
+                        if censor_source == "online"
                         else None
                     )
+                    with_variance = params["variance_mode"] == "kernel"
                     started = time.perf_counter()
                     try:
                         stream = TraceStream(
@@ -967,6 +1032,7 @@ def voltage(
                             int(params["trace_expected_window_lines"]),
                             workers=workers,
                             header_lines=censor_lines,
+                            variance=with_variance,
                         )
                     except Exception as exc:
                         raise _error(
@@ -992,10 +1058,13 @@ def voltage(
                     write_seconds = 0.0
                     with h5py.File(output_path, "a", rdcc_nbytes=cache_bytes, rdcc_nslots=100_003) as handle:
                         dataset = handle[f"{path_name}/sources/temporal/raw_f"]
-                        blocks = iter(stream)
+                        variance_dataset = (
+                            handle[f"{path_name}/sources/temporal/var_factor"] if with_variance else None
+                        )
+                        blocks = stream.blocks()
                         while True:
                             try:
-                                block_first_line, block = next(blocks)
+                                block_first_line, block, factor = next(blocks)
                             except StopIteration:
                                 break
                             except Exception as exc:
@@ -1014,6 +1083,17 @@ def voltage(
                                 trial_offsets,
                                 trial_num_samples[path_idx],
                             )
+                            if variance_dataset is not None:
+                                timing["raw_h5_writes"] += write_raw_block(
+                                    variance_dataset,
+                                    factor,
+                                    block_first_line,
+                                    source_trials,
+                                    first_line[path_idx],
+                                    last_line[path_idx],
+                                    trial_offsets,
+                                    trial_num_samples[path_idx],
+                                )
                             write_seconds += time.perf_counter() - write_started
                     timing["raw_write_s"] += write_seconds
                     timing["raw_trace_s"] += time.perf_counter() - started - write_seconds
@@ -1058,6 +1138,63 @@ def voltage(
                             warnings.warn(
                                 f"Voltage:MotionCensorHigh: {100 * float(motion_info['fraction_censored']):.1f}% "
                                 f"of {source_name} is motion-censored.",
+                                RuntimeWarning,
+                                stacklevel=2,
+                            )
+                    if censor_source == "raster":
+                        print("[voltage]   Applying raster (recNegErr) motion censoring...", flush=True)
+                        recording = Path(str(source_name).replace("\\", "/")).name
+                        raster_mask, raster_missing, raster_info = raster_line_mask(
+                            [
+                                trial
+                                for trial in registration
+                                if trial["path"] == path_idx and trial["recording"] == recording
+                            ],
+                            stream.total_lines,
+                            params,
+                        )
+                        censored = (
+                            raster_mask | raster_missing
+                            if params["motion_missing_qc"] == "censor"
+                            else raster_mask
+                        )
+                        for name, lines_flagged in (("motion_censor", censored), ("motion_qc_missing", raster_missing)):
+                            write_motion_mask_slices(
+                                output_path,
+                                path_name,
+                                lines_flagged,
+                                source_trials,
+                                first_line[path_idx],
+                                last_line[path_idx],
+                                trial_offsets,
+                                trial_num_samples[path_idx],
+                                dataset_name=name,
+                            )
+                        write_raster_qc(output_path, path_name, source_idx, str(source_name), raster_info)
+                        used = np.concatenate(
+                            [
+                                np.arange(int(first_line[path_idx, t]) - 1, int(last_line[path_idx, t]))
+                                for t in source_trials
+                            ]
+                        )
+                        path_summary["motion"].append(
+                            {
+                                "source": source_name,
+                                "censor_source": "raster",
+                                "fraction_censored": float(censored[used].mean()) if used.size else 0.0,
+                                "fraction_missing_qc": float(raster_missing[used].mean()) if used.size else 0.0,
+                                "registration_trials": len(raster_info["trials"]),
+                                "registration_trials_read": sum(t["read"] for t in raster_info["trials"]),
+                            }
+                        )
+                        if path_summary["motion"][-1]["fraction_censored"] > float(
+                            params["motion_max_frac_censored"]
+                        ):
+                            warnings.warn(
+                                f"Voltage:MotionCensorHigh: "
+                                f"{100 * path_summary['motion'][-1]['fraction_censored']:.1f}% of {source_name} is "
+                                f"motion-censored ({100 * path_summary['motion'][-1]['fraction_missing_qc']:.1f}% "
+                                f"has no raster QC).",
                                 RuntimeWarning,
                                 stacklevel=2,
                             )

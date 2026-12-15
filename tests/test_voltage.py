@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -354,3 +355,112 @@ class TestVoltageRoiDiscoveryContract:
 
         assert_error_code(caught.value, "Voltage:NoVoltageROIs")
         assert not output_path.exists()
+
+
+class TestMotionCensorSource:
+    """Which signal censors is decided by the indicator; raster QC comes from a GIAnT registration."""
+
+    @pytest.mark.parametrize(
+        ("overrides", "expected"),
+        [
+            ({"motion_censor_enable": False, "indicator_name": "ASAP8"}, "none"),
+            ({"indicator_name": "ASAP7"}, "online"),
+            ({"indicator_name": "ASAP8"}, "raster"),
+            ({"indicator_name": "x", "indicator_direction": "decreases"}, "online"),
+            ({"indicator_name": "x", "indicator_direction": "increases"}, "raster"),
+            ({"indicator_name": "ASAP7", "motion_censor_source": "raster"}, "raster"),
+            ({"indicator_name": "ASAP8", "motion_censor_source": "online"}, "online"),
+        ],
+    )
+    def test_source_follows_the_indicator_unless_set(self, tmp_path: Path, overrides, expected) -> None:
+        values = {"motion_censor_enable": True, "indicator_direction": "auto", **overrides}
+        resolved = voltage_module.set_params("Voltage", params(tmp_path, **values))
+
+        assert voltage_module.resolve_motion_censor_source(resolved) == expected
+
+    @staticmethod
+    def _session(work_dir: Path, write_int16, alignment: bool = True) -> Path:
+        work_dir.mkdir()
+        write_int16(str(work_dir / "source.dat"), np.arange(1000, 1400, dtype=np.int16))  # 400 lines
+        table = {
+            "datadr": str(work_dir),
+            "filename": np.asarray(["source.dat"], dtype=object).reshape(1, 1),
+            "epoch": np.ones((1, 1), dtype=np.int32),
+            "slap2_info": {
+                "first_line": np.asarray([[1]], dtype=np.int64),
+                "last_line": np.asarray([[400]], dtype=np.int64),
+                "line_range_convention": "inclusive",
+            },
+            "motion_correction": {
+                "fn_adata": np.asarray(["E1T1DMD1_ALIGNMENTDATA.h5"], dtype=object).reshape(1, 1),
+                "registration_failed": np.zeros((1, 1)),
+            },
+        }
+        save_struct_to_h5(table, work_dir / "trial_table.h5")
+        if alignment:
+            centres = np.arange(5, 400, 10)
+            rec_neg_err = np.full(centres.size, 0.02)
+            rec_neg_err[20:22] = 0.3  # frames centred on lines 205 and 215
+            (work_dir / "motion_correction").mkdir()
+            with h5py.File(work_dir / "motion_correction" / "E1T1DMD1_ALIGNMENTDATA.h5", "w") as handle:
+                handle["recNegErr"] = rec_neg_err.reshape(1, -1)
+                handle["DSframes"] = centres.astype(np.float64).reshape(1, -1)
+                handle["alignHz"] = np.asarray([[100.0]])
+        return work_dir
+
+    def _run(self, tmp_path: Path, work_dir: Path, **overrides: object) -> h5py.File:
+        values = {
+            "indicator_name": "ASAP8",
+            "indicator_direction": "auto",
+            "motion_censor_enable": True,
+            "motion_median_window_s": 0.05,
+            "motion_max_frac_censored": 1,
+            **overrides,
+        }
+        summary = voltage(work_dir, params(tmp_path / "output", **values))
+        return h5py.File(summary["output_path"], "r")
+
+    def test_brightening_indicator_is_censored_on_raster_rec_neg_err(self, tmp_path: Path, write_int16) -> None:
+        work_dir = self._session(tmp_path / "work", write_int16)
+
+        with self._run(tmp_path, work_dir) as handle:
+            frame = handle["Path1/frame_info"]
+            censor = frame["motion_censor"][0, :].astype(bool)
+            dff = handle["Path1/sources/temporal/dff"][:, 0, 0]
+
+            assert np.flatnonzero(censor).tolist() == list(range(200, 220))  # lines 201..220
+            assert not frame["motion_qc_missing"][0, :].any()
+            assert np.array_equal(np.isnan(dff), censor)
+            assert np.isfinite(handle["Path1/sources/temporal/raw_f"][:, 0, 0]).all()
+            qc = frame["raster_qc/source_1"]
+            assert qc["discard"][()].sum() == 2 and qc["frame_line"].shape == (40,)
+            assert qc["trial_alignment_read"][()].tolist() == [1]
+
+    @pytest.mark.parametrize(("policy", "censored"), [("censor", True), ("keep", False)])
+    def test_missing_raster_qc_is_recorded_and_follows_the_policy(
+        self, tmp_path: Path, write_int16, policy: str, censored: bool
+    ) -> None:
+        work_dir = self._session(tmp_path / "work", write_int16, alignment=False)
+
+        with pytest.warns(RuntimeWarning) if censored else contextlib.nullcontext():
+            handle = self._run(tmp_path, work_dir, motion_missing_qc=policy, motion_max_frac_censored=0.5)
+        with handle:
+            frame = handle["Path1/frame_info"]
+            assert frame["motion_qc_missing"][0, :].all()
+            assert frame["motion_censor"][0, :].all() == censored
+            assert frame["motion_censor"][0, :].any() == censored
+            assert frame["raster_qc/source_1/trial_alignment_read"][()].tolist() == [0]
+
+    def test_dimming_indicator_does_not_read_the_registration(self, tmp_path: Path, write_int16) -> None:
+        work_dir = self._session(tmp_path / "work", write_int16, alignment=False)
+
+        with self._run(tmp_path, work_dir, indicator_name="ASAP7", motion_censor_enable=False) as handle:
+            assert "motion_censor" not in handle["Path1/frame_info"]
+            assert "raster_qc" not in handle["Path1/frame_info"]
+            assert "var_factor" in handle["Path1/sources/temporal"]
+
+    def test_variance_mode_none_writes_no_factor(self, tmp_path: Path, write_int16) -> None:
+        work_dir = self._session(tmp_path / "work", write_int16)
+
+        with self._run(tmp_path, work_dir, motion_censor_enable=False, variance_mode="none") as handle:
+            assert "var_factor" not in handle["Path1/sources/temporal"]

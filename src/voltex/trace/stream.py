@@ -54,6 +54,7 @@ class _RoiPlan:
     visits: np.ndarray  # (n_superpixels, lines_per_cycle) 1 where visited
     visits_before: np.ndarray  # (n_superpixels, lines_per_cycle + 1) cumulative visits
     occupancy: np.ndarray  # (n_superpixels, lines_per_cycle) kernel sum over visits
+    occupancy2: np.ndarray  # (n_superpixels, lines_per_cycle) squared-kernel sum over visits
     window_count: np.ndarray  # (n_superpixels, lines_per_cycle) visits in the expected window
 
 
@@ -63,6 +64,9 @@ class TraceStream:
     Iterating yields ``(first_line, traces)``: the zero-based line of the
     block's first sample and a ``(n_lines, n_rois)`` float32 array. Blocks are
     consecutive and cover the recording.
+
+    With ``variance=True``, :meth:`blocks` also gives the variance factor of every
+    sample (see ``_roi_block``); iteration is unchanged.
 
     With ``header_lines`` (zero-based lines of a cycle), ``x_offset_pix``,
     ``y_offset_pix`` and ``z_offset_um`` hold the online motion offsets in
@@ -81,6 +85,7 @@ class TraceStream:
         workers: int = 1,
         block_bytes: int = _BLOCK_BYTES,
         header_lines: Sequence[int] | None = None,
+        variance: bool = False,
     ) -> None:
         header = multi_data_files.header  # type: ignore[attr-defined]
         self.lines_per_cycle = int(header["linesPerCycle"])
@@ -123,6 +128,8 @@ class TraceStream:
             self.z_offset_um = np.zeros(shape, dtype=np.float64)
 
         self._kernel = _kernel(int(window_width_lines)).astype(np.float64)
+        self._kernel2 = self._kernel**2
+        self._variance = bool(variance)
         self._reach = (self._kernel.size - 1) // 2
         width = int(expected_window_width_lines)
         # MATLAB lineage: conv(x, ones(width, 1), 'same') reaches floor(width / 2) lines ahead.
@@ -175,6 +182,13 @@ class TraceStream:
             if len(pixels)
             else np.zeros((0, lines_per_cycle))
         )
+        occupancy2 = (
+            np.stack(
+                [_centered(row, self._kernel2, middle, middle + lines_per_cycle) for row in tiled]
+            )
+            if len(pixels)
+            else np.zeros((0, lines_per_cycle))
+        )
         shift = (-(-self._behind // lines_per_cycle) + 1) * lines_per_cycle
         phase = np.arange(lines_per_cycle, dtype=np.int64) + shift
         window_count = self._visits_before(visits_before, phase + self._ahead + 1) - self._visits_before(
@@ -192,6 +206,7 @@ class TraceStream:
             visits=visits,
             visits_before=visits_before,
             occupancy=occupancy,
+            occupancy2=occupancy2,
             window_count=window_count,
         )
         return plan, words
@@ -235,14 +250,21 @@ class TraceStream:
         return out
 
     def _roi_block(
-        self, plan: _RoiPlan, samples: np.ndarray, loaded: tuple[int, int], core: tuple[int, int]
-    ) -> np.ndarray:
+        self,
+        plan: _RoiPlan,
+        samples: np.ndarray,
+        loaded: tuple[int, int],
+        core: tuple[int, int],
+        variance: bool = False,
+    ) -> np.ndarray | tuple[np.ndarray, np.ndarray]:
+        """Trace of one ROI over the core cycles; with ``variance`` also its variance factor."""
         lines_per_cycle = self.lines_per_cycle
         n_superpixels = plan.share.size
         cycles = loaded[1] - loaded[0]
         n_core = (core[1] - core[0]) * lines_per_cycle
         if not n_superpixels:
-            return np.zeros(n_core, dtype=np.float32)
+            empty = np.zeros(n_core, dtype=np.float32)
+            return (empty, np.full(n_core, np.inf, dtype=np.float32)) if variance else empty
         dense = np.zeros((n_superpixels, cycles, lines_per_cycle), dtype=np.float32)
         dense[plan.superpixel, :, plan.line] = samples[plan.slots]
         dense = dense.reshape(n_superpixels, cycles * lines_per_cycle)
@@ -270,6 +292,7 @@ class TraceStream:
             sum_expected_weighted = (
                 (expected.reshape(shape) * plan.occupancy[:, None, :]).sum(axis=0).reshape(n_core)
             )
+            occupancy = occupancy2 = None
         else:
             upper = np.minimum(line + self._ahead + 1, self.total_lines)
             lower = np.maximum(line - self._behind, 0)
@@ -282,12 +305,49 @@ class TraceStream:
                 [_centered(np.tile(row, cycles), self._kernel, first, stop) for row in plan.visits]
             )
             sum_expected_weighted = (expected * occupancy).sum(axis=0)
+            occupancy2 = (
+                np.stack(
+                    [_centered(np.tile(row, cycles), self._kernel2, first, stop) for row in plan.visits]
+                )
+                if variance
+                else None
+            )
         sum_expected = expected.sum(axis=0)
-        return np.asarray(
+        trace = np.asarray(
             weighted / (sum_expected_weighted + _EPS) * sum_expected, dtype=np.float32
         )
+        if not variance:
+            return trace
+        # Variance factor, after GIAnT-Python #89: the trace is sum_p share_p * (kernel * x_p), scaled by
+        # sum_expected / sum_expected_weighted. For samples whose variance is proportional to their mean,
+        # Var[trace] = g * trace * factor with
+        #   factor = sum_expected * sum_p share_p^2 e_p F2_p / (sum_p e_p F1_p * sum_p share_p e_p F1_p),
+        # F1_p and F2_p the sums of the kernel and of its square over the visits of superpixel p. With one
+        # superpixel this is F2 / F1^2, the reciprocal of the effective number of samples.
+        share = plan.share[:, None]
+        if occupancy is None:
+            shape = (n_superpixels, core[1] - core[0], lines_per_cycle)
+            cube = expected.reshape(shape)
+            numerator = (cube * (share**2)[:, :, None] * plan.occupancy2[:, None, :]).sum(axis=0).reshape(n_core)
+            signal = (cube * share[:, :, None] * plan.occupancy[:, None, :]).sum(axis=0).reshape(n_core)
+        else:
+            numerator = (expected * share**2 * occupancy2).sum(axis=0)
+            signal = (expected * share * occupancy).sum(axis=0)
+        denominator = sum_expected_weighted * signal
+        with np.errstate(divide="ignore", invalid="ignore"):
+            factor = np.where(denominator > 0, sum_expected * numerator / denominator, np.inf)
+        return trace, np.asarray(factor, dtype=np.float32)
 
     def __iter__(self) -> Iterator[tuple[int, np.ndarray]]:
+        for first_line, traces, _ in self.blocks():
+            yield first_line, traces
+
+    def blocks(self) -> Iterator[tuple[int, np.ndarray, np.ndarray | None]]:
+        """Like iteration, with the variance factor of each sample as a third item.
+
+        The third item is ``None`` unless the stream was made with ``variance=True``.
+        """
+        variance = self._variance
         loaded_first = 0
         loaded: np.ndarray | None = None
         executor = ThreadPoolExecutor(self._workers) if self._workers > 1 and self.n_rois > 1 else None
@@ -304,21 +364,21 @@ class TraceStream:
                         (kept, self._read(loaded_first + loaded.shape[1], stop)), axis=1
                     )
                 loaded_first = first
-                arguments = (loaded, (first, stop), (core_first, core_stop))
+                arguments = (loaded, (first, stop), (core_first, core_stop), variance)
                 if executor is None:
-                    columns: Sequence[np.ndarray] = [
-                        self._roi_block(plan, *arguments) for plan in self._plans
-                    ]
+                    columns: Sequence = [self._roi_block(plan, *arguments) for plan in self._plans]
                 else:
                     columns = list(
                         executor.map(lambda plan: self._roi_block(plan, *arguments), self._plans)
                     )
-                block = (
-                    np.stack(columns, axis=1)
-                    if columns
-                    else np.zeros(((core_stop - core_first) * self.lines_per_cycle, 0), np.float32)
-                )
-                yield core_first * self.lines_per_cycle, block
+                empty = np.zeros(((core_stop - core_first) * self.lines_per_cycle, 0), np.float32)
+                if variance:
+                    block = np.stack([c[0] for c in columns], axis=1) if columns else empty
+                    factor = np.stack([c[1] for c in columns], axis=1) if columns else empty
+                else:
+                    block = np.stack(columns, axis=1) if columns else empty
+                    factor = None
+                yield core_first * self.lines_per_cycle, block, factor
         finally:
             if executor is not None:
                 executor.shutdown(wait=True)

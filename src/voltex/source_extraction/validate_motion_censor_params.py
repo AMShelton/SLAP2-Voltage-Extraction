@@ -52,11 +52,21 @@ def validate_motion_censor_params(
     result["motion_censor_enable"] = _logical(
         result["motion_censor_enable"], "motion_censor_enable"
     )
+    for name, choices in (
+        ("motion_censor_source", ("auto", "online", "raster")),
+        ("motion_missing_qc", ("censor", "keep")),
+    ):
+        value = str(result[name]).strip().lower()
+        if value not in choices:
+            raise ValueError(f"{name} must be one of {', '.join(choices)}")
+        result[name] = value
+    result["motion_raster_registration"] = str(result["motion_raster_registration"])
     for name in (
         "motion_pixel_size_um",
         "motion_median_window_s",
         "motion_thresh",
         "motion_scale_floor_um",
+        "motion_raster_scale_floor",
     ):
         result[name] = _real_scalar(result[name], name, positive=True)
     for name in (
