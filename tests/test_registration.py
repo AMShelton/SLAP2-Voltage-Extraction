@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import sys
-import types
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +9,7 @@ import pytest
 
 from voltex.exceptions import Slap2VoltageError
 from voltex.io import load_struct_from_h5, save_struct_to_h5
+import voltex.registration as registration_module
 from voltex.registration import register_raster_rois
 from voltex.source_extraction.raster_censor import read_registration
 
@@ -33,7 +32,7 @@ def session(folder: Path, datadr: str) -> Path:
 
 @pytest.fixture
 def giant(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
-    """Stand-in for GIAnT-Python that records the call and lists one alignment file."""
+    """Stand-in for the registration that records the call and lists one alignment file."""
     calls: dict[str, object] = {}
 
     def register_multiroi(trial_table, params=None, *, execution=None, stats=True):
@@ -48,19 +47,9 @@ def giant(monkeypatch: pytest.MonkeyPatch) -> dict[str, object]:
         save_struct_to_h5(table, trial_table)
         return {"registration_failed": np.zeros((1, 1), dtype=bool)}
 
-    package = types.ModuleType("giant_python")
-    pipeline = types.ModuleType("giant_python.pipeline")
-    models = types.ModuleType("giant_python.models")
-    options = types.ModuleType("giant_python.models.params")
-    pipeline.register_multiroi = register_multiroi
-    options.ExecutionOptions = lambda **kwargs: kwargs
-    for name, module in (
-        ("giant_python", package),
-        ("giant_python.pipeline", pipeline),
-        ("giant_python.models", models),
-        ("giant_python.models.params", options),
-    ):
-        monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setattr(
+        registration_module, "_giant_registration", lambda: (register_multiroi, lambda **kwargs: kwargs)
+    )
     return calls
 
 
@@ -100,10 +89,23 @@ def test_recordings_that_cannot_be_found_are_an_error(tmp_path: Path, giant) -> 
     assert register_raster_rois(source, data_dir=tmp_path).is_file()
 
 
-def test_without_giant_python_the_error_says_what_to_install(tmp_path: Path, monkeypatch) -> None:
-    monkeypatch.setitem(sys.modules, "giant_python", None)
+def test_a_registration_that_cannot_load_says_what_it_needs(tmp_path: Path, monkeypatch) -> None:
+    def unavailable():
+        raise ImportError("No module named 'torch'")
+
+    monkeypatch.setattr(registration_module, "_giant_registration", unavailable)
     source = session(tmp_path / "s", datadr="")
 
     with pytest.raises(Slap2VoltageError) as caught:
         register_raster_rois(source)
-    assert caught.value.code == "Registration:GiantPythonMissing"
+    assert caught.value.code == "Registration:DependencyMissing"
+
+
+def test_the_built_in_registration_is_giants() -> None:
+    pytest.importorskip("torch")
+    register_multiroi, execution_options = registration_module._giant_registration()
+    from voltex._giant.models.params import MultiRoiRegistrationParams
+
+    assert register_multiroi.__module__ == "voltex._giant.pipeline.register"
+    assert MultiRoiRegistrationParams().compensate_online is True
+    assert execution_options(device="cpu", max_workers=1).device == "cpu"

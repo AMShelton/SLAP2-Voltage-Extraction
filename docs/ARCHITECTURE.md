@@ -67,7 +67,7 @@ The raster frames are stored in the coordinates of the DMD pattern, and the onli
 
 The tracking error is measured from the trial's median position, because a registration template has no absolute origin. A constant offset between the pattern and the sample over a whole trial is not visible to it. The rule is per frame, with no padding; `motion_discard_initial_s` applies.
 
-Registration: `voltex.registration.register_raster_rois` (GIAnT-Python's `MultiRoiRegistration`, see below), `giant register`, the GIAnT Code Ocean capsule or MATLAB `MultiRoiRegistration` all write the same files: one `*_ALIGNMENTDATA.h5` per trial and path, listed in `trial_table.h5` (`motion_correction/fn_adata`). `motion_raster_registration` names that trial table or its folder; empty means the trial table given to `voltage`.
+Registration: `voltex.registration.register_raster_rois` (GIAnT's `MultiRoiRegistration`, built in; see below), `giant register`, the GIAnT Code Ocean capsule or MATLAB `MultiRoiRegistration` all write the same files: one `*_ALIGNMENTDATA.h5` per trial and path, listed in `trial_table.h5` (`motion_correction/fn_adata`). `motion_raster_registration` names that trial table or its folder; empty means the trial table given to `voltage`.
 
 Each line takes the verdict of the frame whose centre (`DSframes`) is nearest. The `rec_neg_err` rule runs per trial, as in GIAnT, with `motion_median_window_s`, `motion_pad_s`, `motion_discard_initial_s` and `motion_raster_scale_floor`. Two properties carried over from GIAnT: the median is zero-padded, so the first frames of a trial are flagged more easily, and a trial shorter than half the median window is flagged whole.
 
@@ -75,15 +75,13 @@ A sample has *no raster QC* when no registered trial covers its line, the alignm
 
 Written per path: `frame_info/motion_censor`, `frame_info/motion_qc_missing`, and `frame_info/raster_qc/source_<n>/` with the frame lines, both rules' series for every frame (`motion_row`, `motion_col`, `tracking_error_px`; `rec_neg_err`, `normalized`), the verdict of the rule in use, the rule and threshold as attributes, and the alignment files. Either rule, or a different threshold, can be applied later without the raw data.
 
-## Raster registration (`voltex.registration`)
+## Raster registration (`voltex.registration`, `voltex._giant`)
 
-`register_raster_rois(trial_table)` runs GIAnT's `MultiRoiRegistration` (GIAnT-Python `register_multiroi`) on a session. GIAnT-Python is a dependency of the `registration` extra, pinned to one commit in `pyproject.toml`; its code is not copied into this package. The registration that VOLTex runs is therefore the registration of the GIAnT pipeline at that commit, and its output can be exchanged with a registration made by `giant register` or by the GIAnT Code Ocean capsule.
+`register_raster_rois(trial_table)` runs GIAnT's `MultiRoiRegistration` on a session. The code is in this repository: `voltex/_giant/` is GIAnT-Python's `register_multiroi` and the modules it needs, copied from commit 0c178c1 (36 files, about 14,400 lines; `voltex/_giant/README.md` lists them, the one file that was reduced, how to update the copy and how to take it out again). The algorithm is not changed, so the output can be exchanged with a registration made by `giant register` or by the GIAnT Code Ocean capsule. It needs PyTorch, which is a dependency of VOLTex.
 
-The session's trial table is not changed. A copy in `raster_registration/` beside it points at the raw data (found even when the session was moved; `data_dir` overrides) and at that folder; GIAnT registers the copy and writes `raster_registration/motion_correction/*_ALIGNMENTDATA.h5`. `read_registration` uses a trial table's own `motion_correction` when it has one, else `raster_registration/` beside it. Trials already registered with the same settings are kept, so a run that was interrupted resumes.
+The session's trial table is not changed. A copy in `raster_registration/` beside it points at the raw data (found even when the session was moved; `data_dir` overrides) and at that folder; the copy is registered and `raster_registration/motion_correction/*_ALIGNMENTDATA.h5` are written. `read_registration` uses a trial table's own `motion_correction` when it has one, else `raster_registration/` beside it. Trials already registered with the same settings are kept, so a run that was interrupted resumes.
 
 `process_voltage` calls it when the censoring rule needs a registration and none is found. `voltage` itself never registers.
-
-GIAnT-Python and VOLTex name the same reader (`slap2-utils`) from two forks; `[tool.uv] override-dependencies` installs one copy (the one VOLTex is tested against) for both.
 
 ## Line gains (`trace_line_gain`)
 

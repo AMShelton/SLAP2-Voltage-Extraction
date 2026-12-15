@@ -1,17 +1,17 @@
-"""Registration of the raster ROIs: GIAnT's MultiRoiRegistration, run from VOLTex.
+"""Registration of the raster ROIs: GIAnT's MultiRoiRegistration, built into VOLTex.
 
 The motion-censoring rules (:mod:`voltex.source_extraction.raster_censor`) read a
 GIAnT registration of the raster ROIs. :func:`register_raster_rois` makes one, so
 a session goes from raw data to censored traces with VOLTex alone.
 
-The registration is GIAnT-Python's own code (``giant_python.pipeline.register_multiroi``),
-installed by the ``registration`` extra at a fixed commit. It is not copied into
-this package, so what is written here is what the GIAnT pipeline writes: a
-``trial_table.h5`` whose ``motion_correction/fn_adata`` lists one
-``*_ALIGNMENTDATA.h5`` per trial and path, in ``motion_correction/`` beside it. A
-registration made elsewhere (the GIAnT Code Ocean capsule, ``giant register``,
-MATLAB ``MultiRoiRegistration``) is used the same way: name its folder in
-``motion_raster_registration``.
+The registration code is in this repository (:mod:`voltex._giant`): GIAnT-Python's
+``register_multiroi`` and what it needs, copied from commit 0c178c1 without changes
+to the algorithm (``_giant/README.md`` has the details). What is written is what
+the GIAnT pipeline writes: a ``trial_table.h5`` whose ``motion_correction/fn_adata``
+lists one ``*_ALIGNMENTDATA.h5`` per trial and path, in ``motion_correction/``
+beside it. A registration made elsewhere (the GIAnT Code Ocean capsule,
+``giant register``, MATLAB ``MultiRoiRegistration``) is used the same way: name
+its folder in ``motion_raster_registration``.
 """
 
 from __future__ import annotations
@@ -26,6 +26,14 @@ from .exceptions import Slap2VoltageError
 from .io import load_struct_from_h5, save_struct_to_h5
 from .source_extraction.raster_censor import REGISTRATION_FOLDER
 from .voltage import normalize_filename_grid, resolve_trial_table_path
+
+
+def _giant_registration() -> tuple[Any, Any]:
+    """GIAnT's ``register_multiroi`` and ``ExecutionOptions``, from the copy in this package."""
+    from ._giant.models.params import ExecutionOptions
+    from ._giant.pipeline.register import register_multiroi
+
+    return register_multiroi, ExecutionOptions
 
 
 def _data_folder(table: Mapping[str, Any], table_dir: Path, override: str) -> Path:
@@ -65,13 +73,12 @@ def register_raster_rois(
     pass the returned path as ``motion_raster_registration``.
     """
     try:
-        from giant_python.models.params import ExecutionOptions
-        from giant_python.pipeline import register_multiroi
+        register_multiroi, ExecutionOptions = _giant_registration()
     except ImportError as exc:
         raise Slap2VoltageError(
-            "Registration:GiantPythonMissing",
-            "Raster registration needs GIAnT-Python: install VOLTex with the registration extra "
-            "(uv sync --extra registration), or register with GIAnT and name its folder in "
+            "Registration:DependencyMissing",
+            f"Raster registration could not be loaded ({exc}). It needs PyTorch, which is installed with "
+            "VOLTex (uv sync). Without it, register with GIAnT and name its folder in "
             "motion_raster_registration.",
         ) from exc
 

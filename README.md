@@ -22,13 +22,7 @@ With pip:
 python -m pip install .
 ```
 
-Motion censoring from the raster ROIs needs them registered. To register from VOLTex, install the `registration` extra, which adds GIAnT-Python (and PyTorch) at a fixed commit:
-
-```bash
-uv sync --group dev --extra registration
-```
-
-Without it, VOLTex still reads a registration made by GIAnT elsewhere.
+Motion censoring from the raster ROIs needs them registered. VOLTex does that itself: GIAnT's `MultiRoiRegistration` is part of the package (`voltex/_giant`, copied from GIAnT-Python), which is why PyTorch is installed with it. A registration made by the GIAnT pipeline elsewhere is read just the same.
 
 The low-level SLAP2 binary reader is provided by the `slap2-utils` dependency. Public functions also accept injected reader factories for testing and specialized deployments.
 

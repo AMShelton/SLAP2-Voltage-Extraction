@@ -10,17 +10,16 @@ readme = "README.md"
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "h5py>=3.12",
+    "joblib>=1.4",
     "numpy>=2.0",
     "pillow>=11.0",
     "scipy>=1.14",
     "slap2-utils @ git+https://github.com/rcpeene/SLAP2_Utils.git@15f9735",
+    "threadpoolctl>=3.5",
     "tifffile>=2024.9.20",
-]
-
-[project.optional-dependencies]
-# Raster registration (voltex.registration): GIAnT-Python's MultiRoiRegistration, at a fixed commit.
-registration = [
-    "giant-python @ git+https://github.com/AllenNeuralDynamics/GIAnT-Python.git@0c178c1",
+    # Raster registration (voltex._giant, GIAnT's MultiRoiRegistration).
+    "torch>=2.4",
+    "tqdm>=4.66",
 ]
 
 [dependency-groups]
@@ -28,18 +27,12 @@ dev = [
     "pytest>=8.3",
 ]
 
-[tool.uv]
-# GIAnT-Python asks for the same reader from another fork and branch; one copy serves both.
-override-dependencies = [
-    "slap2-utils @ git+https://github.com/rcpeene/SLAP2_Utils.git@15f9735",
-]
-
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["voltex*", "slap2_voltage_extraction*"]
 
 [tool.setuptools.package-data]
-voltex = ["py.typed"]
+voltex = ["py.typed", "_giant/LICENSE", "_giant/README.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
