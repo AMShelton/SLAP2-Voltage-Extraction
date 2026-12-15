@@ -10,12 +10,16 @@ readme = "README.md"
 requires-python = ">=3.12,<3.15"
 dependencies = [
     "h5py>=3.12",
+    "matplotlib>=3.9",
     "numpy>=2.0",
     "pillow>=11.0",
     "scipy>=1.14",
     "slap2-utils @ git+https://github.com/rcpeene/SLAP2_Utils.git@15f9735",
     "tifffile>=2024.9.20",
 ]
+
+[project.scripts]
+slap2-voltage-qc = "slap2_voltage_extraction.qc.__main__:main"
 
 [dependency-groups]
 dev = [

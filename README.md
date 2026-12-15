@@ -82,3 +82,11 @@ Tests use deterministic synthetic readers and files. Real-reader thread safety, 
 ## Validation
 
 The utilities under `validation/` inspect output structure, axis conventions, numerical consistency, and parity with established benchmark files without loading complete recordings into memory.
+
+Reusable scientific QC metrics and plots live under `slap2_voltage_extraction.qc`. Run them on a completed output folder with:
+
+```bash
+slap2-voltage-qc /path/to/voltage/output --output /path/to/qc
+```
+
+See [docs/QC.md](docs/QC.md) for metric definitions, artifacts, and interpretation guidance.
