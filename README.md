@@ -1,6 +1,6 @@
-# VoltEX
+# VOLTex
 
-VoltEX (formerly SLAP2 Voltage Extraction) is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `VoltageSummary.h5`.
+VOLTex (formerly SLAP2 Voltage Extraction) is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `VoltageSummary.h5`.
 
 The old import name, `slap2_voltage_extraction`, still works and gives a deprecation warning.
 
@@ -22,13 +22,13 @@ With pip:
 python -m pip install .
 ```
 
-Motion censoring from the raster ROIs needs them registered. To register from VoltEX, install the `registration` extra, which adds GIAnT-Python (and PyTorch) at a fixed commit:
+Motion censoring from the raster ROIs needs them registered. To register from VOLTex, install the `registration` extra, which adds GIAnT-Python (and PyTorch) at a fixed commit:
 
 ```bash
 uv sync --group dev --extra registration
 ```
 
-Without it, VoltEX still reads a registration made by GIAnT elsewhere.
+Without it, VOLTex still reads a registration made by GIAnT elsewhere.
 
 The low-level SLAP2 binary reader is provided by the `slap2-utils` dependency. Public functions also accept injected reader factories for testing and specialized deployments.
 

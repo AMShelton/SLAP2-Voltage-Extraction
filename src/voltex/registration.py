@@ -1,8 +1,8 @@
-"""Registration of the raster ROIs: GIAnT's MultiRoiRegistration, run from VoltEX.
+"""Registration of the raster ROIs: GIAnT's MultiRoiRegistration, run from VOLTex.
 
 The motion-censoring rules (:mod:`voltex.source_extraction.raster_censor`) read a
 GIAnT registration of the raster ROIs. :func:`register_raster_rois` makes one, so
-a session goes from raw data to censored traces with VoltEX alone.
+a session goes from raw data to censored traces with VOLTex alone.
 
 The registration is GIAnT-Python's own code (``giant_python.pipeline.register_multiroi``),
 installed by the ``registration`` extra at a fixed commit. It is not copied into
@@ -70,7 +70,7 @@ def register_raster_rois(
     except ImportError as exc:
         raise Slap2VoltageError(
             "Registration:GiantPythonMissing",
-            "Raster registration needs GIAnT-Python: install VoltEX with the registration extra "
+            "Raster registration needs GIAnT-Python: install VOLTex with the registration extra "
             "(uv sync --extra registration), or register with GIAnT and name its folder in "
             "motion_raster_registration.",
         ) from exc

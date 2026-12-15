@@ -58,7 +58,7 @@ The full SLAP2 binary reader is external. Normal operation imports a compatible 
 
 | Value | Signal | Rule |
 | --- | --- | --- |
-| `tracking_error` | `motionDSr`/`motionDSc` of the registration: where each raster frame sits relative to its template, in pixels | a frame farther than `motion_tracking_thresh_px` (2.0) from the trial's median position is censored |
+| `tracking_error` | `motionDSr`/`motionDSc` of the registration: where each raster frame sits relative to its template, in pixels | a frame farther than `motion_tracking_thresh_px` (3.0) from the trial's median position is censored |
 | `rec_neg_err` | `recNegErr` of the registration: how much dimmer than its template a frame is | `raster_censor.discard_frames`, a port of GIAnT's rule, with `motion_rec_neg_err_thresh` (2.0, GIAnT's default; a normalized value, not pixels) |
 | `online` | x/y offsets in the line headers | `compute_motion_censor`, with `motion_thresh` (2.5, normalized) |
 | `auto` (default) | `tracking_error` when the indicator dims with depolarization (ASAP7), `rec_neg_err` when it brightens (ASAP8) | |
@@ -77,13 +77,13 @@ Written per path: `frame_info/motion_censor`, `frame_info/motion_qc_missing`, an
 
 ## Raster registration (`voltex.registration`)
 
-`register_raster_rois(trial_table)` runs GIAnT's `MultiRoiRegistration` (GIAnT-Python `register_multiroi`) on a session. GIAnT-Python is a dependency of the `registration` extra, pinned to one commit in `pyproject.toml`; its code is not copied into this package. The registration that VoltEX runs is therefore the registration of the GIAnT pipeline at that commit, and its output can be exchanged with a registration made by `giant register` or by the GIAnT Code Ocean capsule.
+`register_raster_rois(trial_table)` runs GIAnT's `MultiRoiRegistration` (GIAnT-Python `register_multiroi`) on a session. GIAnT-Python is a dependency of the `registration` extra, pinned to one commit in `pyproject.toml`; its code is not copied into this package. The registration that VOLTex runs is therefore the registration of the GIAnT pipeline at that commit, and its output can be exchanged with a registration made by `giant register` or by the GIAnT Code Ocean capsule.
 
 The session's trial table is not changed. A copy in `raster_registration/` beside it points at the raw data (found even when the session was moved; `data_dir` overrides) and at that folder; GIAnT registers the copy and writes `raster_registration/motion_correction/*_ALIGNMENTDATA.h5`. `read_registration` uses a trial table's own `motion_correction` when it has one, else `raster_registration/` beside it. Trials already registered with the same settings are kept, so a run that was interrupted resumes.
 
 `process_voltage` calls it when the censoring rule needs a registration and none is found. `voltage` itself never registers.
 
-GIAnT-Python and VoltEX name the same reader (`slap2-utils`) from two forks; `[tool.uv] override-dependencies` installs one copy (the one VoltEX is tested against) for both.
+GIAnT-Python and VOLTex name the same reader (`slap2-utils`) from two forks; `[tool.uv] override-dependencies` installs one copy (the one VOLTex is tested against) for both.
 
 ## Variance factor (`variance_mode`)
 
