@@ -39,7 +39,7 @@ EXPECTED_DEFAULTS = {
     "h5_deflate": 0,
     "motion_censor_enable": False,
     "motion_censor_source": "auto",
-    "motion_tracking_thresh_px": 2.0,
+    "motion_tracking_thresh_px": 3.0,
     "motion_rec_neg_err_thresh": 2.0,
     "motion_raster_registration": "",
     "motion_raster_scale_floor": 0.005,

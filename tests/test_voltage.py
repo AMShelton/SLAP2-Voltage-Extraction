@@ -403,7 +403,7 @@ class TestMotionCensorSource:
             rec_neg_err = np.full(centres.size, 0.02)
             rec_neg_err[20:22] = 0.3  # frames centred on lines 205 and 215
             row = np.zeros(centres.size)
-            row[5:8] = 3.0  # frames centred on lines 55, 65, 75 sit 3 px from the rest
+            row[5:8] = 4.0  # frames centred on lines 55, 65, 75 sit 4 px from the rest
             (work_dir / "motion_correction").mkdir()
             with h5py.File(work_dir / "motion_correction" / "E1T1DMD1_ALIGNMENTDATA.h5", "w") as handle:
                 handle["recNegErr"] = rec_neg_err.reshape(1, -1)
@@ -455,8 +455,8 @@ class TestMotionCensorSource:
             assert not frame["motion_qc_missing"][0, :].any()
             assert np.array_equal(np.isnan(dff), censor)
             qc = frame["raster_qc/source_1"]
-            assert qc.attrs["rule"] == "tracking_error" and qc.attrs["threshold"] == 2.0
-            np.testing.assert_allclose(qc["tracking_error_px"][()][[4, 5, 8]], [0.0, 3.0, 0.0])
+            assert qc.attrs["rule"] == "tracking_error" and qc.attrs["threshold"] == 3.0
+            np.testing.assert_allclose(qc["tracking_error_px"][()][[4, 5, 8]], [0.0, 4.0, 0.0])
             assert qc["normalized"][()][20] > 2.0
 
     @pytest.mark.parametrize(("policy", "censored"), [("censor", True), ("keep", False)])

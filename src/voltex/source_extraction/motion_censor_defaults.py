@@ -13,7 +13,7 @@ def motion_censor_defaults() -> dict[str, object]:
         # tracking_error for indicators that dim with depolarization, where a dim frame can be
         # signal, and rec_neg_err for those that brighten.
         "motion_censor_source": "auto",
-        "motion_tracking_thresh_px": 2.0,
+        "motion_tracking_thresh_px": 3.0,
         # Threshold on the normalized recNegErr (GIAnT motion_thresh: 2.0, not in pixels).
         "motion_rec_neg_err_thresh": 2.0,
         # trial_table.h5 of the GIAnT registration, or its folder. Empty: the trial table in use.
