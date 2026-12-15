@@ -27,6 +27,13 @@ dev = [
     "pytest>=8.3",
 ]
 
+[tool.uv]
+# The lock must be installable on Windows: without this, uv picks versions that
+# have no Windows wheel (pyqt5-qt5, pulled in by slap2-utils through pyneurotrace).
+required-environments = [
+    "sys_platform == 'win32' and platform_machine == 'AMD64'",
+]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 include = ["voltex*", "slap2_voltage_extraction*"]
