@@ -263,7 +263,7 @@ def process_voltage(
     voltage_output_dir = (
         Path(str(voltage_params["output_dir"]))
         if voltage_params["output_dir"]
-        else save_dir / "Voltage"
+        else save_dir / "source_extraction"
     )
     expected_voltage_path = voltage_output_dir / str(voltage_params["output_filename"])
     if expected_voltage_path.is_file() and not bool(voltage_params["overwrite"]):

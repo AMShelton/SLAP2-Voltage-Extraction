@@ -1,6 +1,6 @@
 # SLAP2 Voltage Extraction
 
-SLAP2 Voltage Extraction is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `VoltageSummary.h5`.
+SLAP2 Voltage Extraction is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `source_extraction/experiment_summary.h5`.
 
 Image motion correction is outside this package's scope. Optional motion censoring uses recorded online offsets to mark samples acquired while correction was off target and sets their `f0` and `dff` values to NaN.
 
@@ -99,7 +99,7 @@ The utilities under `validation/` inspect output structure, axis conventions, nu
 Reusable scientific QC metrics and plots live under `slap2_voltage_extraction.qc`. Run them on a completed output folder with:
 
 ```bash
-slap2-voltage-qc /path/to/voltage/output --output /path/to/qc
+slap2-voltage-qc /path/to/source_extraction/experiment_summary.h5 --output /path/to/qc
 ```
 
 See [docs/QC.md](docs/QC.md) for metric definitions, artifacts, and interpretation guidance.

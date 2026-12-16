@@ -10,15 +10,16 @@ import numpy as np
 
 
 def find_voltage_summary(path: str | Path) -> Path:
-    """Resolve one VoltageSummary HDF5 file from a file or output folder."""
+    """Resolve one voltage experiment summary from a file or output folder."""
 
     candidate = Path(path).expanduser().resolve()
     if candidate.is_file():
         return candidate
     if not candidate.is_dir():
         raise FileNotFoundError(candidate)
-    preferred = sorted(candidate.rglob("VoltageSummary.h5"))
-    matches = preferred or sorted(candidate.rglob("*.h5"))
+    preferred = sorted(candidate.rglob("experiment_summary.h5"))
+    legacy = sorted(candidate.rglob("VoltageSummary.h5"))
+    matches = preferred or legacy or sorted(candidate.rglob("*.h5"))
     if len(matches) != 1:
         raise ValueError(
             f"Expected exactly one voltage summary below {candidate}, found {len(matches)}"

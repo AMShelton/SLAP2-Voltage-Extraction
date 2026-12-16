@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from slap2_voltage_extraction.qc import QCConfig, VoltageSummary, analyze_voltage_summary
+from slap2_voltage_extraction.qc.io import find_voltage_summary
 
 
 def write_summary(path: Path, *, time_major: bool = False) -> Path:
@@ -41,6 +42,15 @@ def write_summary(path: Path, *, time_major: bool = False) -> Path:
         handle.create_dataset("Path1/sources/temporal/f0", data=temporal(f0))
         handle.create_dataset("Path1/sources/temporal/dff", data=temporal(dff))
     return path
+
+
+def test_finds_default_summary_beside_trial_table(tmp_path: Path) -> None:
+    (tmp_path / "trial_table.h5").touch()
+    extraction_dir = tmp_path / "source_extraction"
+    extraction_dir.mkdir()
+    expected = write_summary(extraction_dir / "experiment_summary.h5")
+
+    assert find_voltage_summary(tmp_path) == expected
 
 
 def test_voltage_summary_normalizes_both_temporal_layouts(tmp_path: Path) -> None:

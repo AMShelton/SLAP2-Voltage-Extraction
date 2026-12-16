@@ -32,7 +32,7 @@ EXPECTED_DEFAULTS = {
     "precision": "single",
     "data_dir": "",
     "output_dir": "",
-    "output_filename": "VoltageSummary.h5",
+    "output_filename": "experiment_summary.h5",
     "overwrite": False,
     "h5_chunk_samples": 100000,
     "h5_deflate": 0,

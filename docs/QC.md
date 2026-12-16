@@ -1,12 +1,12 @@
 # Voltage QC
 
-`slap2_voltage_extraction.qc` provides reusable scientific metrics and plots for a completed `VoltageSummary.h5`. It does not create capsule-specific `qc_json`, assign pass/fail status, or modify extracted traces.
+`slap2_voltage_extraction.qc` provides reusable scientific metrics and plots for a completed `experiment_summary.h5`. It does not create capsule-specific `qc_json`, assign pass/fail status, or modify extracted traces.
 
 ## Usage
 
 ```bash
 slap2-voltage-qc /path/to/output/folder --output /path/to/qc
-python -m slap2_voltage_extraction.qc /path/to/VoltageSummary.h5
+python -m slap2_voltage_extraction.qc /path/to/source_extraction/experiment_summary.h5
 ```
 
 Python callers can use `generate_qc`, `analyze_voltage_summary`, `detect_spikes`, `detect_steps`, and `robust_noise_sigma` directly. `QCConfig` exposes candidate thresholds and time windows.

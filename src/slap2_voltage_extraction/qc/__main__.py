@@ -10,8 +10,8 @@ from .run import generate_qc
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Generate reusable metrics and plots from VoltageSummary.h5")
-    parser.add_argument("input", type=Path, help="VoltageSummary.h5 or a folder containing it")
+    parser = argparse.ArgumentParser(description="Generate reusable metrics and plots from experiment_summary.h5")
+    parser.add_argument("input", type=Path, help="experiment_summary.h5 or a folder containing it")
     parser.add_argument("--output", type=Path, default=None, help="QC output directory; default is <summary>/qc")
     parser.add_argument("--max-trials", type=int, default=None, help="Limit per-trial plots; metrics still cover all trials")
     parser.add_argument("--spike-threshold-sigma", type=float, default=6.0)
