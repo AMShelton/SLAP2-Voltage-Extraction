@@ -1,6 +1,6 @@
 # VOLTex
 
-VOLTex (formerly SLAP2 Voltage Extraction) is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `VoltageSummary.h5`.
+VOLTex (formerly SLAP2 Voltage Extraction) is a Python package for extracting integration-ROI voltage signals from SLAP2 recordings. It reads a GIAnT-compatible `trial_table.h5`, extracts native-rate fluorescence, computes baseline fluorescence (`f0`) and polarity-corrected voltage `dff`, and writes a GIAnT-style `source_extraction/experiment_summary.h5`.
 
 The old import name, `slap2_voltage_extraction`, still works and gives a deprecation warning.
 
@@ -53,6 +53,19 @@ summary = voltage("/path/to/output", {**params, "motion_raster_registration": "/
 The headless workflow processes all discovered acquisition files by default.
 Pass `use_all_files=False` only when integrating a separate interactive epoch-selection frontend.
 
+When `indicator_name` is empty, `process_voltage` optionally infers an ASAP7 or
+ASAP8 indicator from `intended_measurement` fields in `acquisition.json` at the
+session directory or its parent. Inference follows `ch_idx`, the raw file's
+saved-channel ordering, and the per-path acquisition channels. Explicit
+parameters take precedence. An AIND metadata file is not required when
+`indicator_name` or `indicator_direction` is provided explicitly.
+
+`intended_measurement` may be a string or a list. Automatic polarity inference
+requires every recognized voltage indicator on the selected channel to belong
+to the same ASAP7 or ASAP8 family. The current output has one polarity per run;
+it does not support assigning different indicators or polarities to individual
+ROIs on the same channel.
+
 The package root exposes:
 
 - `voltage`
@@ -97,3 +110,11 @@ Tests use deterministic synthetic readers and files. Real-reader thread safety, 
 ## Validation
 
 The utilities under `validation/` inspect output structure, axis conventions, numerical consistency, and parity with established benchmark files without loading complete recordings into memory.
+
+Reusable scientific QC metrics and plots live under `voltex.qc`. Run them on a completed output folder with:
+
+```bash
+slap2-voltage-qc /path/to/source_extraction/experiment_summary.h5 --output /path/to/qc
+```
+
+See [docs/QC.md](docs/QC.md) for metric definitions, artifacts, and interpretation guidance.

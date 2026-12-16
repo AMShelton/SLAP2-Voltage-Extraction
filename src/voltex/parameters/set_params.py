@@ -42,7 +42,7 @@ def _voltage_defaults() -> dict[str, object]:
         # Folder holding the raw .dat files. Empty: the folder stored in the trial table.
         "data_dir": "",
         "output_dir": "",
-        "output_filename": "VoltageSummary.h5",
+        "output_filename": "experiment_summary.h5",
         "overwrite": False,
         "h5_chunk_samples": 100000,
         "h5_deflate": 0,

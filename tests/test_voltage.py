@@ -173,6 +173,23 @@ def install_fake_reader(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 class TestVoltage:
+    def test_uses_default_experiment_summary_path(
+        self, tmp_path: Path, write_int16
+    ) -> None:
+        work_dir = tmp_path / "work"
+        work_dir.mkdir()
+        trial_table_path = write_trial_table(work_dir, "source.dat", 1, 4)
+        write_int16(str(work_dir / "source.dat"), np.arange(20, 36, dtype=np.int16))
+        extraction_params = params(work_dir)
+        extraction_params.pop("output_dir")
+        extraction_params.pop("output_filename")
+
+        summary = voltage(trial_table_path, extraction_params)
+
+        assert Path(summary["output_path"]) == (
+            work_dir / "source_extraction" / "experiment_summary.h5"
+        )
+
     def test_extracts_single_roi_and_writes_public_contract(
         self, tmp_path: Path, write_int16
     ) -> None:

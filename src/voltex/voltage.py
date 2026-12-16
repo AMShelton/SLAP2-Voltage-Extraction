@@ -838,7 +838,7 @@ def voltage(
     *,
     reader_factory: ReaderFactory | None = None,
 ) -> dict[str, Any]:
-    """Extract SLAP2 integration-ROI voltage fluorescence to ``VoltageSummary.h5``."""
+    """Extract SLAP2 integration-ROI voltage fluorescence to an experiment summary."""
 
     run_started = time.perf_counter()
     trial_table_path = resolve_trial_table_path(dr_or_path_to_trial_table)
@@ -853,7 +853,11 @@ def voltage(
         if censor_source in ("tracking_error", "rec_neg_err")
         else []
     )
-    output_dir = Path(str(params["output_dir"])) if params["output_dir"] else trial_table_dir / "Voltage"
+    output_dir = (
+        Path(str(params["output_dir"]))
+        if params["output_dir"]
+        else trial_table_dir / "source_extraction"
+    )
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / str(params["output_filename"])
     if output_path.exists():

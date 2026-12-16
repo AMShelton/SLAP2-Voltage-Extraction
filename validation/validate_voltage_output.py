@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Validate a SLAP2 VoltageSummary.h5 without loading the full file into memory.
+Validate a SLAP2 experiment_summary.h5 without loading the full file into memory.
 
 Primary checks
 --------------
@@ -111,7 +111,7 @@ GIANT_REFERENCE = {
 def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--voltage", required=True, type=Path,
-                   help="Completed VoltageSummary.h5")
+                   help="Completed source_extraction/experiment_summary.h5")
     p.add_argument("--outdir", type=Path, default=None,
                    help="Validation output directory. Default: <VoltageSummary parent>/validation")
     p.add_argument("--old-summary", type=Path, default=None,
@@ -774,7 +774,7 @@ def export_subset(voltage: Path, out: Path, snippet_sec: float) -> Dict[str, Any
     with h5py.File(voltage, "r") as src, h5py.File(out, "w") as dst:
         dst.attrs["source_voltage_summary"] = str(voltage)
         dst.attrs["description"] = (
-            "Native-rate, unfiltered start/middle/end snippets copied from VoltageSummary.h5. "
+            "Native-rate, unfiltered start/middle/end snippets copied from experiment_summary.h5. "
             "No smoothing, filtering, resampling, or temporal transformation was applied."
         )
         for pn in sorted_paths(src):

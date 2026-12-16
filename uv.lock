@@ -1765,6 +1765,7 @@ source = { editable = "." }
 dependencies = [
     { name = "h5py" },
     { name = "joblib" },
+    { name = "matplotlib" },
     { name = "numpy" },
     { name = "pillow" },
     { name = "scipy" },
@@ -1784,6 +1785,7 @@ dev = [
 requires-dist = [
     { name = "h5py", specifier = ">=3.12" },
     { name = "joblib", specifier = ">=1.4" },
+    { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=2.0" },
     { name = "pillow", specifier = ">=11.0" },
     { name = "scipy", specifier = ">=1.14" },

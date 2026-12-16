@@ -1,6 +1,6 @@
 # Voltage output validation
 
-This directory contains tools for validating generated `VoltageSummary.h5` files without loading complete recordings into memory.
+This directory contains tools for validating generated `source_extraction/experiment_summary.h5` files without loading complete recordings into memory.
 
 The validator can:
 
@@ -16,7 +16,7 @@ The validator can:
 
 ```bash
 python validation/validate_voltage_output.py \
-  --voltage /path/to/VoltageSummary.h5 \
+  --voltage /path/to/source_extraction/experiment_summary.h5 \
   --outdir /path/to/validation
 ```
 
@@ -31,7 +31,7 @@ Run `--help` for all available comparison and export options.
 ```bash
 python validation/compare_with_matlab.py \
   /path/to/trial_table.h5 \
-  /path/to/Voltage/experiment_summary.h5 \
+  /path/to/source_extraction/experiment_summary.h5 \
   /path/to/scratch
 ```
 
