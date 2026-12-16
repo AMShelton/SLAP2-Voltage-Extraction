@@ -114,7 +114,6 @@ def params(output_dir: Path, **overrides: object) -> dict[str, object]:
         "use_parallel": False,
         "precision": "single",
         "indicator_name": "test",
-        "indicator_direction": "increases",
         "polarity": 1,
         "f0_method": "static",
         "f0_percentile": 50,
@@ -219,10 +218,11 @@ class TestVoltage:
         assert output_path.is_file()
 
         with h5py.File(output_path, "r") as handle:
-            assert text(handle, "/format_version") == "0.2.4"
-            assert FORMAT_VERSION == "0.2.4"
+            assert text(handle, "/format_version") == "0.2.5"
+            assert FORMAT_VERSION == "0.2.5"
             assert scalar(handle, "/polarity") == 1
             assert scalar(handle, "/params/polarity") == 1
+            assert "/params/indicator_direction" not in handle
             assert scalar(handle, "/Path1/sample_rate_hz") == 1000
             np.testing.assert_array_equal(handle["/Path1/frame_info/trial_num_frames"][...].ravel(), [8])
             np.testing.assert_array_equal(handle["/Path1/frame_info/frame_line_idxs"][...].ravel(), np.arange(1, 9))
@@ -244,15 +244,9 @@ class TestVoltage:
             np.testing.assert_allclose(f0, np.full_like(f0, np.median(raw)), atol=1e-5, rtol=0)
             np.testing.assert_allclose(dff, (raw - f0) / f0, atol=1e-5, rtol=0)
             attrs = handle["/Path1/sources/temporal/dff"].attrs
-            direction = attrs["indicator_direction"]
-            convention = attrs["sign_convention"]
-            if isinstance(direction, bytes):
-                direction = direction.decode()
-            if isinstance(convention, bytes):
-                convention = convention.decode()
-            assert direction == "increases"
             assert attrs["polarity"] == 1
-            assert convention == "Positive dff corresponds to positive membrane-voltage deflection."
+            assert "indicator_direction" not in attrs
+            assert "sign_convention" not in attrs
 
     def test_unknown_indicator_without_polarity_fails_before_output_creation(
         self, tmp_path: Path, write_int16

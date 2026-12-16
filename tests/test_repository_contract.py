@@ -63,4 +63,4 @@ def test_importing_trace_does_not_create_a_worker_pool() -> None:
 def test_package_exposes_format_version() -> None:
     package = importlib.import_module("slap2_voltage_extraction")
     assert callable(package.voltage)
-    assert package.FORMAT_VERSION == "0.2.4"
+    assert package.FORMAT_VERSION == "0.2.5"

@@ -12,7 +12,7 @@ def asap7_params(overrides: Mapping[str, object] | None = None) -> dict[str, obj
 
     values: dict[str, object] = {
         "indicator_name": "ASAP7",
-        "indicator_direction": "decreases",
+        "polarity": -1,
         "motion_censor_enable": True,
     }
     if overrides:

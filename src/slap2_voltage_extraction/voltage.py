@@ -38,7 +38,7 @@ except ImportError:
     MultiDataFiles = None  # type: ignore[assignment,misc]
 
 
-FORMAT_VERSION = "0.2.4"
+FORMAT_VERSION = "0.2.5"
 ReaderFactory = Callable[[str | Path], object]
 
 
@@ -544,8 +544,6 @@ def initialize_path_output(
                 compression_opts=compression_opts,
             )
         dff = temporal["dff"]
-        dff.attrs["sign_convention"] = "Positive dff corresponds to positive membrane-voltage deflection."
-        dff.attrs["indicator_direction"] = str(params["indicator_direction"])
         dff.attrs["indicator_name"] = str(params["indicator_name"])
         dff.attrs["polarity"] = int(params["polarity"])
 
@@ -713,9 +711,8 @@ def transform_path_epochs(
                 raw_for_derived,
                 f0,
                 params["indicator_name"],
-                params["indicator_direction"],
-                params["precision"],
                 params["polarity"],
+                params["precision"],
             )
             f0[censor] = np.nan
             dff[censor] = np.nan
@@ -782,9 +779,6 @@ def voltage(
     params = set_params("Voltage", params_in)
     params["polarity"] = resolve_polarity(
         params["indicator_name"], params["polarity"]
-    )
-    params["indicator_direction"] = (
-        "increases" if params["polarity"] == 1 else "decreases"
     )
     trial_table = load_struct_from_h5(trial_table_path)
     validate_trial_table(trial_table)

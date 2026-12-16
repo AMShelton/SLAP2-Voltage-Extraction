@@ -166,7 +166,7 @@ def test_censored_samples_do_not_bias_f0() -> None:
     f0, _ = compute_voltage_f0(masked, fs, params)
     assert np.isfinite(f0).all()
     assert np.max(np.abs(f0 - 100)) < 2
-    dff, _ = compute_voltage_dff(masked, f0, "ASAP8", "increases", "single")
+    dff, _ = compute_voltage_dff(masked, f0, "ASAP8", None, "single")
     assert np.isnan(dff[censor]).all()
     assert np.isfinite(dff[~censor]).all()
     assert dff.dtype == np.float32

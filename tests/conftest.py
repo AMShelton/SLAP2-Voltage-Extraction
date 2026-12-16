@@ -43,7 +43,6 @@ def default_voltage_overrides() -> dict[str, Any]:
         "use_parallel": False,
         "precision": "single",
         "indicator_name": "test",
-        "indicator_direction": "increases",
         "polarity": 1,
         "f0_method": "static",
         "f0_percentile": 50,

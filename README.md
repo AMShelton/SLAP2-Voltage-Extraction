@@ -65,6 +65,8 @@ that disagrees with a known indicator raises an error. The resolved integer is
 written to `/polarity` and `/params/polarity` in `experiment_summary.h5`. The
 current output has one polarity per run; it does not support assigning different
 indicators or polarities to individual ROIs on the same channel.
+`indicator_direction` and `sign_convention` are not accepted or written;
+`polarity` is the only sign contract.
 
 The package root exposes:
 

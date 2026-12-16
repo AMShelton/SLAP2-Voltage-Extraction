@@ -21,7 +21,6 @@ EXPECTED_DEFAULTS = {
     "trace_window_lines": 16,
     "trace_expected_window_lines": 5000,
     "indicator_name": "",
-    "indicator_direction": "auto",
     "polarity": None,
     "f0_method": "robust",
     "f0_percentile": 50,
@@ -65,7 +64,7 @@ class TestVoltageParameters:
             {
                 "ch_idx": 1,
                 "indicator_name": "ASAP8",
-                "indicator_direction": "increases",
+                "polarity": 1,
                 "f0_method": "static",
                 "precision": "double",
                 "output_dir": "custom",
@@ -75,7 +74,7 @@ class TestVoltageParameters:
         )
         assert params["ch_idx"] == 1
         assert params["indicator_name"] == "ASAP8"
-        assert params["indicator_direction"] == "increases"
+        assert params["polarity"] == 1
         assert params["f0_method"] == "static"
         assert params["precision"] == "double"
         assert params["output_dir"] == "custom"
@@ -121,11 +120,11 @@ class TestVoltageParameters:
     def test_json_text_input(self) -> None:
         params = set_params(
             "Voltage",
-            '{"indicator_name":"ASAP7y","indicator_direction":"decreases",'
+            '{"indicator_name":"ASAP7y","polarity":-1,'
             '"n_workers":3.7,"use_parallel":false}',
         )
         assert params["indicator_name"] == "ASAP7y"
-        assert params["indicator_direction"] == "decreases"
+        assert params["polarity"] == -1
         assert params["n_workers"] == 4
         assert params["use_parallel"] is False
 
@@ -143,7 +142,7 @@ class TestVoltageParameters:
     @pytest.mark.parametrize(
         ("variable_name", "values", "expected"),
         [
-            ("optsOut", {"indicator_name": "ASAP8", "indicator_direction": "increases"}, {"indicator_name": "ASAP8", "indicator_direction": "increases"}),
+            ("optsOut", {"indicator_name": "ASAP8", "polarity": 1}, {"indicator_name": "ASAP8", "polarity": 1}),
             ("params", {"f0_bin_s": 2, "f0_smooth_s": 7}, {"f0_bin_s": 2, "f0_smooth_s": 7}),
             ("customPreset", {"h5_chunk_samples": 12.7}, {"h5_chunk_samples": 13}),
         ],
@@ -161,12 +160,12 @@ class TestVoltageParameters:
     def test_asap7_preset_and_overrides(self) -> None:
         params = asap7_params()
         assert params["indicator_name"] == "ASAP7"
-        assert params["indicator_direction"] == "decreases"
+        assert params["polarity"] == -1
         assert params["f0_method"] == "robust"
         assert params["motion_censor_enable"] is True
         params = asap7_params({"indicator_name": "ASAP7b", "precision": "double", "f0_percentile": 20, "motion_censor_enable": False})
         assert params["indicator_name"] == "ASAP7b"
-        assert params["indicator_direction"] == "decreases"
+        assert params["polarity"] == -1
         assert params["precision"] == "double"
         assert params["f0_percentile"] == 20
         assert params["motion_censor_enable"] is False
@@ -174,12 +173,17 @@ class TestVoltageParameters:
     def test_asap8_preset_and_overrides(self) -> None:
         params = asap8_params()
         assert params["indicator_name"] == "ASAP8"
-        assert params["indicator_direction"] == "increases"
+        assert params["polarity"] == 1
         assert params["motion_censor_enable"] is True
-        params = asap8_params({"indicator_direction": "decreases", "output_filename": "custom.h5"})
+        params = asap8_params({"output_filename": "custom.h5"})
         assert params["indicator_name"] == "ASAP8"
-        assert params["indicator_direction"] == "decreases"
+        assert params["polarity"] == 1
         assert params["output_filename"] == "custom.h5"
+
+    def test_indicator_direction_is_rejected(self) -> None:
+        with pytest.raises(Exception) as caught:
+            set_params("Voltage", {"indicator_direction": "increases"})
+        _assert_code(caught.value, "setParams:UnknownParameter")
 
     def test_unknown_function_error(self) -> None:
         with pytest.raises(Exception) as caught:
@@ -214,7 +218,6 @@ class TestVoltageParameters:
     @pytest.mark.parametrize(
         "overrides",
         [
-            {"indicator_direction": "sideways"},
             {"f0_method": "mean"},
             {"precision": "half"},
         ],

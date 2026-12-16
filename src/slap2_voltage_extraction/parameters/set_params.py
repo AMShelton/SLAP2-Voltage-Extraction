@@ -22,7 +22,6 @@ def _voltage_defaults() -> dict[str, object]:
         "trace_window_lines": 16,
         "trace_expected_window_lines": 5000,
         "indicator_name": "",
-        "indicator_direction": "auto",
         "polarity": None,
         "f0_method": "robust",
         "f0_percentile": 50,
@@ -146,6 +145,11 @@ def _normalize_input(params_in: object | None) -> dict[str, object]:
 
 def _validate_voltage_params(params: Mapping[str, object]) -> dict[str, object]:
     result = dict(params)
+    if "indicator_direction" in result:
+        raise Slap2VoltageError(
+            "setParams:UnknownParameter",
+            "indicator_direction is not supported; use polarity=1 or polarity=-1.",
+        )
 
     for name in ("ch_idx", "z_idx"):
         numeric = _finite_real_scalar(result[name], name)
@@ -184,11 +188,6 @@ def _validate_voltage_params(params: Mapping[str, object]) -> dict[str, object]:
     result["use_parallel"] = _logical_scalar(result["use_parallel"], "use_parallel")
     result["overwrite"] = _logical_scalar(result["overwrite"], "overwrite")
     result["indicator_name"] = str(result["indicator_name"])
-    result["indicator_direction"] = _choice(
-        result["indicator_direction"],
-        {"auto", "increases", "decreases"},
-        "indicator_direction",
-    )
     polarity = result["polarity"]
     if polarity is None or polarity == "":
         result["polarity"] = None

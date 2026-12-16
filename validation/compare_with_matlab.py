@@ -25,7 +25,6 @@ PARAM_NAMES = {
     "traceWindow_lines": "trace_window_lines",
     "traceExpectedWindow_lines": "trace_expected_window_lines",
     "indicatorName": "indicator_name",
-    "indicatorDirection": "indicator_direction",
     "f0Method": "f0_method",
     "f0Percentile": "f0_percentile",
     "f0Bin_s": "f0_bin_s",
@@ -115,7 +114,7 @@ def main(argv=None):
     trial_table, matlab_summary, output_dir = (pathlib.Path(a) for a in args[:3])
     params = matlab_params(matlab_summary, output_dir, args[3] if len(args) == 4 else "")
     shown = ("trace_window_lines", "trace_expected_window_lines", "f0_method", "f0_bin_s", "f0_smooth_s",
-             "indicator_name", "indicator_direction", "motion_censor_enable", "ch_idx", "z_idx")
+             "indicator_name", "motion_censor_enable", "ch_idx", "z_idx")
     print("parameters from the MATLAB file:", {k: params[k] for k in shown})
 
     start = time.perf_counter()
