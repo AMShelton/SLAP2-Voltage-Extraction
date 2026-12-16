@@ -38,6 +38,19 @@ summary, trial_table, params = process_voltage(
 The headless workflow processes all discovered acquisition files by default.
 Pass `use_all_files=False` only when integrating a separate interactive epoch-selection frontend.
 
+When `indicator_name` is empty, `process_voltage` optionally infers an ASAP7 or
+ASAP8 indicator from `intended_measurement` fields in `acquisition.json` at the
+session directory or its parent. Inference follows `ch_idx`, the raw file's
+saved-channel ordering, and the per-path acquisition channels. Explicit
+parameters take precedence. An AIND metadata file is not required when
+`indicator_name` or `indicator_direction` is provided explicitly.
+
+`intended_measurement` may be a string or a list. Automatic polarity inference
+requires every recognized voltage indicator on the selected channel to belong
+to the same ASAP7 or ASAP8 family. The current output has one polarity per run;
+it does not support assigning different indicators or polarities to individual
+ROIs on the same channel.
+
 The package root exposes:
 
 - `voltage`

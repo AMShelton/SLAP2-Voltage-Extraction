@@ -3,7 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 import importlib
+import json
 
+import numpy as np
 import pytest
 
 from slap2_voltage_extraction.process_voltage import process_voltage
@@ -156,6 +158,142 @@ def test_unknown_voltage_parameter_is_rejected_before_extraction(
         )
 
     assert_error_code(caught.value, "processVoltage:UnknownParameter")
+
+
+@pytest.mark.parametrize(
+    ("metadata_in_parent", "params_in", "expected_indicator"),
+    [
+        (False, {}, "ASAP7y"),
+        (True, {}, "ASAP7y"),
+        (False, {"ch_idx": 1}, "ASAP8e"),
+        (False, {"indicator_name": "ASAP8"}, "ASAP8"),
+    ],
+)
+def test_resolves_indicator_with_optional_acquisition_metadata(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metadata_in_parent: bool,
+    params_in: dict[str, object],
+    expected_indicator: str,
+) -> None:
+    session_dir = tmp_path / "slap2"
+    session_dir.mkdir()
+    install_builder(monkeypatch, "valid")
+    metadata_dir = tmp_path if metadata_in_parent else session_dir
+    (metadata_dir / "acquisition.json").write_text(
+        json.dumps(
+            {
+                "data_streams": [
+                    {
+                        "configurations": [
+                            {
+                                "channels": [
+                                    {
+                                        "channel_name": "Path 1 Green channel",
+                                        "intended_measurement": ["ASAP7y", "HaloTag"],
+                                    },
+                                    {
+                                        "channel_name": "Path 1 Red channel",
+                                        "intended_measurement": "ASAP8e",
+                                    },
+                                    {
+                                        "channel_name": "Path 2 Green channel",
+                                        "intended_measurement": ["ASAP7y", "HaloTag"],
+                                    },
+                                    {
+                                        "channel_name": "Path 2 Red channel",
+                                        "intended_measurement": "ASAP8e",
+                                    },
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    captured_params: dict[str, object] = {}
+
+    def fake_voltage(
+        _trial_table_path: Path,
+        params: dict[str, object],
+        **_: object,
+    ) -> dict[str, object]:
+        captured_params.update(params)
+        return {"output_path": str(session_dir / "VoltageSummary.h5")}
+
+    monkeypatch.setattr(process_voltage_module, "voltage", fake_voltage)
+    monkeypatch.setattr(
+        process_voltage_module,
+        "load_struct_from_h5",
+        lambda _path: {"final": True},
+    )
+    reader = type(
+        "Reader",
+        (),
+        {
+            "metaData": type(
+                "Metadata", (), {"channelsSave": np.asarray([1, 2])}
+            )(),
+            "close": lambda self: None,
+        },
+    )()
+
+    _summary, _trial_table, resolved_params = process_voltage(
+        session_dir,
+        session_dir,
+        False,
+        params_in,
+        False,
+        reader_factory=lambda _path: reader,
+    )
+
+    assert resolved_params["indicator_name"] == expected_indicator
+    assert captured_params["indicator_name"] == expected_indicator
+
+
+def test_does_not_infer_mixed_indicator_families(tmp_path: Path) -> None:
+    (tmp_path / "acquisition.json").write_text(
+        json.dumps(
+            {
+                "data_streams": [
+                    {
+                        "configurations": [
+                            {
+                                "channels": [
+                                    {
+                                        "channel_name": "Path 1 Green channel",
+                                        "intended_measurement": ["ASAP7y", "ASAP8e"],
+                                    }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    reader = type(
+        "Reader",
+        (),
+        {
+            "metaData": type(
+                "Metadata", (), {"channelsSave": np.asarray([1])}
+            )(),
+            "close": lambda self: None,
+        },
+    )()
+
+    inferred = process_voltage_module._infer_indicator_name(
+        tmp_path,
+        {"datadr": str(tmp_path), "filename": [["fixture.dat"]]},
+        0,
+        lambda _path: reader,
+    )
+
+    assert inferred == ("", None)
 
 
 def test_existing_output_stops_before_extraction(
