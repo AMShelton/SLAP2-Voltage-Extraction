@@ -7,6 +7,7 @@ normalization = pytest.importorskip(
     "slap2_voltage_extraction.source_extraction.compute_voltage_dff"
 )
 compute_voltage_dff = normalization.compute_voltage_dff
+resolve_polarity = normalization.resolve_polarity
 
 
 def assert_code(exc: BaseException, code: str) -> None:
@@ -14,6 +15,42 @@ def assert_code(exc: BaseException, code: str) -> None:
 
 
 class TestComputeVoltageDFF:
+    @pytest.mark.parametrize(
+        ("indicator", "expected"),
+        [
+            ("ASAP7", -1),
+            ("ASAP7b", -1),
+            ("ASAP7y", -1),
+            ("ASAP8", 1),
+            ("ASAP8e", 1),
+            ("ASAP7-future-variant", -1),
+            ("ASAP8-future-variant", 1),
+            (" asap8E ", 1),
+        ],
+    )
+    def test_resolves_known_indicator_polarity(self, indicator: str, expected: int) -> None:
+        assert resolve_polarity(indicator) == expected
+
+    def test_explicit_polarity_supports_unknown_indicator(self) -> None:
+        assert resolve_polarity("unknown", -1) == -1
+
+    def test_explicit_polarity_must_agree_with_known_indicator(self) -> None:
+        with pytest.raises(Exception) as caught:
+            resolve_polarity("ASAP7", 1)
+        assert_code(caught.value, "Voltage:PolarityMismatch")
+
+    @pytest.mark.parametrize("polarity", [0, 2, -2, True, "1"])
+    def test_explicit_polarity_must_be_numeric_one_or_negative_one(self, polarity: object) -> None:
+        with pytest.raises(Exception) as caught:
+            resolve_polarity("unknown", polarity)
+        assert_code(caught.value, "Voltage:InvalidPolarity")
+
+    @pytest.mark.parametrize("indicator", ["unknown", "", "indicator-ASAP7"])
+    def test_unknown_or_ambiguous_indicator_requires_polarity(self, indicator: str) -> None:
+        with pytest.raises(Exception) as caught:
+            resolve_polarity(indicator)
+        assert_code(caught.value, "Voltage:UnknownIndicatorPolarity")
+
     def test_auto_asap8_uses_increasing_formula(self) -> None:
         dff, meta = compute_voltage_dff(
             np.array([100, 110, 90], dtype=np.float32),

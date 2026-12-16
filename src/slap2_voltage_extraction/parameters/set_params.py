@@ -23,6 +23,7 @@ def _voltage_defaults() -> dict[str, object]:
         "trace_expected_window_lines": 5000,
         "indicator_name": "",
         "indicator_direction": "auto",
+        "polarity": None,
         "f0_method": "robust",
         "f0_percentile": 50,
         "f0_bin_s": 5,
@@ -188,6 +189,17 @@ def _validate_voltage_params(params: Mapping[str, object]) -> dict[str, object]:
         {"auto", "increases", "decreases"},
         "indicator_direction",
     )
+    polarity = result["polarity"]
+    if polarity is None or polarity == "":
+        result["polarity"] = None
+    else:
+        numeric = _finite_real_scalar(polarity, "polarity")
+        if numeric not in (-1.0, 1.0):
+            raise Slap2VoltageError(
+                "setParams:InvalidPolarity",
+                "polarity must be 1 or -1.",
+            )
+        result["polarity"] = int(numeric)
     result["f0_method"] = _choice(result["f0_method"], {"robust", "static"}, "f0_method")
     result["precision"] = _choice(result["precision"], {"single", "double"}, "precision")
     result["data_dir"] = str(result["data_dir"])

@@ -44,6 +44,7 @@ def default_voltage_overrides() -> dict[str, Any]:
         "precision": "single",
         "indicator_name": "test",
         "indicator_direction": "increases",
+        "polarity": 1,
         "f0_method": "static",
         "f0_percentile": 50,
         "h5_chunk_samples": 16,

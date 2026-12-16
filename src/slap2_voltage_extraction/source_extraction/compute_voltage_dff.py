@@ -7,11 +7,60 @@ import numpy as np
 from ..exceptions import Slap2VoltageError
 
 
+INDICATOR_POLARITIES = {
+    "asap7": -1,
+    "asap8": 1,
+}
+
+
 def _text(value: object, default: str) -> str:
     if value is None:
         return default
     text = str(value)
     return text if text else default
+
+
+def infer_indicator_polarity(indicator_name: object) -> int | None:
+    indicator = _text(indicator_name, "").strip().lower()
+    return next(
+        (
+            polarity
+            for prefix, polarity in INDICATOR_POLARITIES.items()
+            if indicator.startswith(prefix)
+        ),
+        None,
+    )
+
+
+def resolve_polarity(indicator_name: object, requested: object = None) -> int:
+    inferred = infer_indicator_polarity(indicator_name)
+    if requested is None or requested == "":
+        if inferred is None:
+            raise Slap2VoltageError(
+                "Voltage:UnknownIndicatorPolarity",
+                "Cannot infer polarity from indicator_name. Set polarity explicitly to 1 or -1.",
+            )
+        return inferred
+
+    if (
+        isinstance(requested, (bool, np.bool_))
+        or not np.isscalar(requested)
+        or not np.isreal(requested)
+        or not np.isfinite(requested)
+        or float(requested) not in (-1.0, 1.0)
+    ):
+        raise Slap2VoltageError(
+            "Voltage:InvalidPolarity",
+            "polarity must be 1 or -1.",
+        )
+    explicit = int(requested)
+    if inferred is not None and explicit != inferred:
+        raise Slap2VoltageError(
+            "Voltage:PolarityMismatch",
+            f"polarity {explicit} disagrees with polarity {inferred} inferred from "
+            f"indicator_name={str(indicator_name)!r}.",
+        )
+    return inferred if inferred is not None else explicit
 
 
 def _resolve_direction(indicator_name: str, requested: str) -> tuple[int, str, str]:
@@ -59,6 +108,7 @@ def compute_voltage_dff(
     indicator_name: object = "",
     indicator_direction: object = "auto",
     precision: object = "single",
+    polarity: object = None,
 ) -> tuple[np.ndarray, dict[str, object]]:
     """Compute polarity-corrected voltage dF/F.
 
@@ -70,7 +120,12 @@ def compute_voltage_dff(
     name = _text(indicator_name, "")
     requested = _text(indicator_direction, "auto")
     precision_name = _text(precision, "single")
-    sign, resolved, source = _resolve_direction(name, requested)
+    if polarity is None:
+        sign, resolved, source = _resolve_direction(name, requested)
+    else:
+        sign = resolve_polarity(name, polarity)
+        resolved = "increases" if sign == 1 else "decreases"
+        source = "polarity"
 
     raw = np.asarray(raw_f, dtype=np.float32)
     baseline = np.asarray(f0, dtype=np.float32)
@@ -101,4 +156,9 @@ def compute_voltage_dff(
     return dff, metadata
 
 
-__all__ = ["compute_voltage_dff"]
+__all__ = [
+    "INDICATOR_POLARITIES",
+    "compute_voltage_dff",
+    "infer_indicator_polarity",
+    "resolve_polarity",
+]

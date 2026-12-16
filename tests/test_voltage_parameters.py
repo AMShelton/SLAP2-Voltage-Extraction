@@ -22,6 +22,7 @@ EXPECTED_DEFAULTS = {
     "trace_expected_window_lines": 5000,
     "indicator_name": "",
     "indicator_direction": "auto",
+    "polarity": None,
     "f0_method": "robust",
     "f0_percentile": 50,
     "f0_bin_s": 5,
@@ -97,6 +98,17 @@ class TestVoltageParameters:
         assert params["h5_chunk_samples"] == 11
         assert params["h5_deflate"] == 3
         assert isinstance(params["n_workers"], int) and not isinstance(params["n_workers"], bool)
+
+    @pytest.mark.parametrize("polarity", [1, -1, 1.0, -1.0])
+    def test_polarity_accepts_only_numeric_one_or_negative_one(
+        self, polarity: object
+    ) -> None:
+        assert set_params("Voltage", {"polarity": polarity})["polarity"] == int(polarity)
+
+    @pytest.mark.parametrize("polarity", [0, 2, -2, True, "1"])
+    def test_invalid_polarity_is_rejected(self, polarity: object) -> None:
+        with pytest.raises((TypeError, ValueError)):
+            set_params("Voltage", {"polarity": polarity})
 
     def test_logical_flags_accept_logical_and_numeric_binary_values(self) -> None:
         numeric = set_params("Voltage", {"use_parallel": 0, "overwrite": 1})

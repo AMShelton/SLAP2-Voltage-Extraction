@@ -38,18 +38,33 @@ summary, trial_table, params = process_voltage(
 The headless workflow processes all discovered acquisition files by default.
 Pass `use_all_files=False` only when integrating a separate interactive epoch-selection frontend.
 
+The same workflow is available from the command line:
+
+```bash
+slap2-voltage /path/to/slap2/session \
+    --save-directory /path/to/output \
+    --indicator-name custom-indicator \
+    --polarity -1
+```
+
+Use `--polarity 1` or `--polarity -1` for an unknown indicator. The command
+rejects a value that disagrees with a recognized `ASAP7` or `ASAP8` prefix.
+
 When `indicator_name` is empty, `process_voltage` optionally infers an ASAP7 or
 ASAP8 indicator from `intended_measurement` fields in `acquisition.json` at the
 session directory or its parent. Inference follows `ch_idx`, the raw file's
 saved-channel ordering, and the per-path acquisition channels. Explicit
 parameters take precedence. An AIND metadata file is not required when
-`indicator_name` or `indicator_direction` is provided explicitly.
+`indicator_name` or `polarity` is provided explicitly.
 
-`intended_measurement` may be a string or a list. Automatic polarity inference
-requires every recognized voltage indicator on the selected channel to belong
-to the same ASAP7 or ASAP8 family. The current output has one polarity per run;
-it does not support assigning different indicators or polarities to individual
-ROIs on the same channel.
+`intended_measurement` may be a string or a list. Polarity is inferred from a
+case-insensitive prefix dictionary: indicators beginning with `ASAP7` map to
+`-1`, while indicators beginning with `ASAP8` map to `1`. Unknown indicators
+require an explicit `polarity` parameter of `1` or `-1`. An explicit polarity
+that disagrees with a known indicator raises an error. The resolved integer is
+written to `/polarity` and `/params/polarity` in `experiment_summary.h5`. The
+current output has one polarity per run; it does not support assigning different
+indicators or polarities to individual ROIs on the same channel.
 
 The package root exposes:
 

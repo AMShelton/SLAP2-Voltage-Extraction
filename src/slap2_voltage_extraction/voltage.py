@@ -28,6 +28,7 @@ from .source_extraction import (
     compute_voltage_f0,
     online_motion_record,
     online_motion_sample_lines,
+    resolve_polarity,
 )
 from .exceptions import Slap2VoltageError
 
@@ -37,7 +38,7 @@ except ImportError:
     MultiDataFiles = None  # type: ignore[assignment,misc]
 
 
-FORMAT_VERSION = "0.2.3"
+FORMAT_VERSION = "0.2.4"
 ReaderFactory = Callable[[str | Path], object]
 
 
@@ -546,6 +547,7 @@ def initialize_path_output(
         dff.attrs["sign_convention"] = "Positive dff corresponds to positive membrane-voltage deflection."
         dff.attrs["indicator_direction"] = str(params["indicator_direction"])
         dff.attrs["indicator_name"] = str(params["indicator_name"])
+        dff.attrs["polarity"] = int(params["polarity"])
 
 
 def trials_are_contiguous_in_source_and_output(
@@ -713,6 +715,7 @@ def transform_path_epochs(
                 params["indicator_name"],
                 params["indicator_direction"],
                 params["precision"],
+                params["polarity"],
             )
             f0[censor] = np.nan
             dff[censor] = np.nan
@@ -777,6 +780,12 @@ def voltage(
     run_started = time.perf_counter()
     trial_table_path = resolve_trial_table_path(dr_or_path_to_trial_table)
     params = set_params("Voltage", params_in)
+    params["polarity"] = resolve_polarity(
+        params["indicator_name"], params["polarity"]
+    )
+    params["indicator_direction"] = (
+        "increases" if params["polarity"] == 1 else "decreases"
+    )
     trial_table = load_struct_from_h5(trial_table_path)
     validate_trial_table(trial_table)
     trial_table_dir = trial_table_path.parent
@@ -822,7 +831,14 @@ def voltage(
             flush=True,
         )
         print(f"[voltage] Writing: {output_path}", flush=True)
-        save_struct_to_h5({"format_version": FORMAT_VERSION, "params": params}, output_path)
+        save_struct_to_h5(
+            {
+                "format_version": FORMAT_VERSION,
+                "polarity": params["polarity"],
+                "params": params,
+            },
+            output_path,
+        )
         summary: dict[str, Any] = {
             "trial_table_path": str(trial_table_path),
             "output_path": str(output_path),

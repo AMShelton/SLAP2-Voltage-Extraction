@@ -19,6 +19,7 @@ dependencies = [
 ]
 
 [project.scripts]
+slap2-voltage = "slap2_voltage_extraction.__main__:main"
 slap2-voltage-qc = "slap2_voltage_extraction.qc.__main__:main"
 
 [dependency-groups]

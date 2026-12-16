@@ -115,6 +115,7 @@ def params(output_dir: Path, **overrides: object) -> dict[str, object]:
         "precision": "single",
         "indicator_name": "test",
         "indicator_direction": "increases",
+        "polarity": 1,
         "f0_method": "static",
         "f0_percentile": 50,
         "h5_chunk_samples": 16,
@@ -218,8 +219,10 @@ class TestVoltage:
         assert output_path.is_file()
 
         with h5py.File(output_path, "r") as handle:
-            assert text(handle, "/format_version") == "0.2.3"
-            assert FORMAT_VERSION == "0.2.3"
+            assert text(handle, "/format_version") == "0.2.4"
+            assert FORMAT_VERSION == "0.2.4"
+            assert scalar(handle, "/polarity") == 1
+            assert scalar(handle, "/params/polarity") == 1
             assert scalar(handle, "/Path1/sample_rate_hz") == 1000
             np.testing.assert_array_equal(handle["/Path1/frame_info/trial_num_frames"][...].ravel(), [8])
             np.testing.assert_array_equal(handle["/Path1/frame_info/frame_line_idxs"][...].ravel(), np.arange(1, 9))
@@ -248,7 +251,41 @@ class TestVoltage:
             if isinstance(convention, bytes):
                 convention = convention.decode()
             assert direction == "increases"
+            assert attrs["polarity"] == 1
             assert convention == "Positive dff corresponds to positive membrane-voltage deflection."
+
+    def test_unknown_indicator_without_polarity_fails_before_output_creation(
+        self, tmp_path: Path, write_int16
+    ) -> None:
+        work_dir = tmp_path / "work"
+        output_dir = tmp_path / "output"
+        work_dir.mkdir()
+        trial_table_path = write_trial_table(work_dir, "source.dat", 1, 4)
+        write_int16(str(work_dir / "source.dat"), np.arange(20, 36, dtype=np.int16))
+
+        with pytest.raises(Exception) as caught:
+            voltage(trial_table_path, params(output_dir, polarity=None))
+
+        assert_error_code(caught.value, "Voltage:UnknownIndicatorPolarity")
+        assert not output_dir.exists()
+
+    def test_explicit_polarity_must_agree_with_known_indicator(
+        self, tmp_path: Path, write_int16
+    ) -> None:
+        work_dir = tmp_path / "work"
+        output_dir = tmp_path / "output"
+        work_dir.mkdir()
+        trial_table_path = write_trial_table(work_dir, "source.dat", 1, 4)
+        write_int16(str(work_dir / "source.dat"), np.arange(20, 36, dtype=np.int16))
+
+        with pytest.raises(Exception) as caught:
+            voltage(
+                trial_table_path,
+                params(output_dir, indicator_name="ASAP7", polarity=1),
+            )
+
+        assert_error_code(caught.value, "Voltage:PolarityMismatch")
+        assert not output_dir.exists()
 
     def test_directory_input_resolves_trial_table(self, tmp_path: Path, write_int16) -> None:
         work_dir = tmp_path / "work"

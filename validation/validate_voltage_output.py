@@ -389,6 +389,13 @@ def validate_structure(voltage: Path, expected_rois: Optional[List[int]]) -> Dic
         report["n_paths"] = len(paths)
         report["format_version"] = read_string_dataset(f, "format_version", "")
         report["row_major"] = read_numeric_scalar(f, "row_major")
+        report["polarity"] = read_numeric_scalar(f, "polarity")
+        report["checks"].append({
+            "name": "root_polarity_is_one_or_negative_one",
+            "pass": report["polarity"] in (-1, 1),
+            "observed": report["polarity"],
+            "expected": [-1, 1],
+        })
         report["params"] = {
             k: voltage_param(f, k) for k in [
                 "indicatorName", "indicatorDirection", "f0Method", "f0Percentile",
@@ -526,8 +533,10 @@ def internal_signal_qc(voltage: Path, sample_chunk: int) -> List[Dict[str, Any]]
     with h5py.File(voltage, "r") as f:
         indicator = str(voltage_param(f, "indicatorName", "") or "")
         direction = str(voltage_param(f, "indicatorDirection", "") or "").lower()
-        # ASAP8 / increases -> +1; ASAP7 / decreases -> -1.
-        if direction == "decreases" or ("asap7" in indicator.lower() and direction == "auto"):
+        polarity = read_numeric_scalar(f, "polarity")
+        if polarity in (-1, 1):
+            sign = float(polarity)
+        elif direction == "decreases" or ("asap7" in indicator.lower() and direction == "auto"):
             sign = -1.0
         else:
             sign = 1.0
