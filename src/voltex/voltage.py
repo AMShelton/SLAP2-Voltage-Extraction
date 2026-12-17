@@ -28,9 +28,9 @@ from .source_extraction import (
     compute_voltage_f0,
     online_motion_record,
     online_motion_sample_lines,
+    resolve_polarity,
 )
 from .exceptions import Slap2VoltageError
-from .source_extraction.compute_voltage_dff import _resolve_direction
 from .source_extraction.raster_censor import raster_line_mask, read_registration
 
 try:
@@ -39,7 +39,7 @@ except ImportError:
     MultiDataFiles = None  # type: ignore[assignment,misc]
 
 
-FORMAT_VERSION = "0.2.3"
+FORMAT_VERSION = "0.2.5"
 ReaderFactory = Callable[[str | Path], object]
 
 
@@ -552,9 +552,8 @@ def initialize_path_output(
                 "pooled over superpixels by expected brightness."
             )
         dff = temporal["dff"]
-        dff.attrs["sign_convention"] = "Positive dff corresponds to positive membrane-voltage deflection."
-        dff.attrs["indicator_direction"] = str(params["indicator_direction"])
         dff.attrs["indicator_name"] = str(params["indicator_name"])
+        dff.attrs["polarity"] = int(params["polarity"])
 
 
 def trials_are_contiguous_in_source_and_output(
@@ -611,7 +610,8 @@ def write_raw_block(
 def resolve_motion_censor_source(params: Mapping[str, object]) -> str:
     """``"none"``, ``"online"``, ``"tracking_error"`` or ``"rec_neg_err"``.
 
-    With ``"auto"`` the indicator's polarity decides. One that dims with depolarization is
+    With ``"auto"`` the polarity decides (``polarity``, or the one of ``indicator_name``). An
+    indicator that dims with depolarization (polarity -1) is
     censored on the tracking error (registered position of the raster frames), because a dimmer
     frame can be signal there. One that brightens is censored on the raster recNegErr.
     """
@@ -620,8 +620,8 @@ def resolve_motion_censor_source(params: Mapping[str, object]) -> str:
     source = str(params["motion_censor_source"])
     if source != "auto":
         return source
-    _, direction, _ = _resolve_direction(str(params["indicator_name"]), str(params["indicator_direction"]))
-    return "rec_neg_err" if direction == "increases" else "tracking_error"
+    polarity = resolve_polarity(params["indicator_name"], params["polarity"])
+    return "rec_neg_err" if polarity > 0 else "tracking_error"
 
 
 def write_raster_qc(
@@ -777,7 +777,7 @@ def transform_path_epochs(
                 raw_for_derived,
                 f0,
                 params["indicator_name"],
-                params["indicator_direction"],
+                params["polarity"],
                 params["precision"],
             )
             f0[censor] = np.nan
@@ -843,6 +843,9 @@ def voltage(
     run_started = time.perf_counter()
     trial_table_path = resolve_trial_table_path(dr_or_path_to_trial_table)
     params = set_params("Voltage", params_in)
+    params["polarity"] = resolve_polarity(
+        params["indicator_name"], params["polarity"]
+    )
     trial_table = load_struct_from_h5(trial_table_path)
     validate_trial_table(trial_table)
     trial_table_dir = trial_table_path.parent
@@ -894,7 +897,14 @@ def voltage(
             flush=True,
         )
         print(f"[voltage] Writing: {output_path}", flush=True)
-        save_struct_to_h5({"format_version": FORMAT_VERSION, "params": params}, output_path)
+        save_struct_to_h5(
+            {
+                "format_version": FORMAT_VERSION,
+                "polarity": params["polarity"],
+                "params": params,
+            },
+            output_path,
+        )
         summary: dict[str, Any] = {
             "trial_table_path": str(trial_table_path),
             "output_path": str(output_path),

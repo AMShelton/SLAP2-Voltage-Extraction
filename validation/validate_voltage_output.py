@@ -389,9 +389,16 @@ def validate_structure(voltage: Path, expected_rois: Optional[List[int]]) -> Dic
         report["n_paths"] = len(paths)
         report["format_version"] = read_string_dataset(f, "format_version", "")
         report["row_major"] = read_numeric_scalar(f, "row_major")
+        report["polarity"] = read_numeric_scalar(f, "polarity")
+        report["checks"].append({
+            "name": "root_polarity_is_one_or_negative_one",
+            "pass": report["polarity"] in (-1, 1),
+            "observed": report["polarity"],
+            "expected": [-1, 1],
+        })
         report["params"] = {
             k: voltage_param(f, k) for k in [
-                "indicatorName", "indicatorDirection", "f0Method", "f0Percentile",
+                "indicatorName", "f0Method", "f0Percentile",
                 "f0Bin_s", "f0Smooth_s", "traceWindow_lines",
                 "traceExpectedWindow_lines", "precision", "nWorkers",
                 "maxConcurrentROIs", "h5ChunkSamples", "h5Deflate"
@@ -524,13 +531,10 @@ def validate_structure(voltage: Path, expected_rois: Optional[List[int]]) -> Dic
 def internal_signal_qc(voltage: Path, sample_chunk: int) -> List[Dict[str, Any]]:
     rows: List[Dict[str, Any]] = []
     with h5py.File(voltage, "r") as f:
-        indicator = str(voltage_param(f, "indicatorName", "") or "")
-        direction = str(voltage_param(f, "indicatorDirection", "") or "").lower()
-        # ASAP8 / increases -> +1; ASAP7 / decreases -> -1.
-        if direction == "decreases" or ("asap7" in indicator.lower() and direction == "auto"):
-            sign = -1.0
-        else:
-            sign = 1.0
+        polarity = read_numeric_scalar(f, "polarity")
+        if polarity not in (-1, 1):
+            raise ValueError("Voltage summary polarity must be 1 or -1")
+        sign = float(polarity)
 
         for pn in sorted_paths(f):
             nr = roi_count(f, pn)
@@ -690,13 +694,14 @@ def vip_f0_parity(voltage: Path, vip_repo: Path) -> List[Dict[str, Any]]:
         smooth_sec = float(voltage_param(f, "f0Smooth_s", 180.0))
         method = str(voltage_param(f, "f0Method", "robust"))
         indicator = str(voltage_param(f, "indicatorName", "ASAP8"))
-        direction = str(voltage_param(f, "indicatorDirection", "auto")).lower()
-        if direction == "increases":
-            polarity = "depolarization_increases_fluorescence"
-        elif direction == "decreases":
-            polarity = "depolarization_decreases_fluorescence"
-        else:
-            polarity = "auto"
+        stored_polarity = read_numeric_scalar(f, "polarity")
+        if stored_polarity not in (-1, 1):
+            raise ValueError("Voltage summary polarity must be 1 or -1")
+        polarity = (
+            "depolarization_increases_fluorescence"
+            if stored_polarity == 1
+            else "depolarization_decreases_fluorescence"
+        )
 
         for pn in sorted_paths(f):
             nr = roi_count(f, pn)

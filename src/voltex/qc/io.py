@@ -104,6 +104,16 @@ class VoltageSummary:
             raise ValueError(f"Expected motion_censor length {total} in /{location}, got {motion.size}")
         return motion
 
+    def has_motion_censor(self, path_name: str) -> bool:
+        return f"{path_name}/frame_info/motion_censor" in self.handle
+
+    @property
+    def format_version(self) -> str:
+        if "format_version" not in self.handle:
+            return ""
+        value = np.asarray(self.handle["format_version"][()]).reshape(-1)[0]
+        return value.decode("utf-8") if isinstance(value, bytes) else str(value)
+
     def source_roi_indices(self, path_name: str) -> np.ndarray:
         location = f"{path_name}/sources/spatial/source_roi_index"
         values = np.asarray(self.handle[location][()], dtype=np.int64).reshape(-1)

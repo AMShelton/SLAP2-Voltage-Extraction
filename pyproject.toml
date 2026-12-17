@@ -24,7 +24,11 @@ dependencies = [
 ]
 
 [project.scripts]
+slap2-voltage = "voltex.__main__:main"
 slap2-voltage-qc = "voltex.qc.__main__:main"
+
+[project.optional-dependencies]
+qc = ["aind-data-schema==2.9.2"]
 
 [dependency-groups]
 dev = [

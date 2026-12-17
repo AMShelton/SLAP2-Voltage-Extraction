@@ -1,32 +1,39 @@
 # Voltage QC
 
-`voltex.qc` provides reusable scientific metrics and plots for a completed `experiment_summary.h5`. It does not create capsule-specific `qc_json`, assign pass/fail status, or modify extracted traces.
+`voltex.qc` provides reusable scientific measurements and plots for a completed `experiment_summary.h5`. It writes one AIND-data-schema `QualityControl` JSON document plus PNG figures. It does not modify extracted traces or impose unvalidated scientific pass/fail thresholds.
 
 ## Usage
 
 ```bash
+pip install ".[qc]"
 slap2-voltage-qc /path/to/output/folder --output /path/to/qc
 python -m voltex.qc /path/to/source_extraction/experiment_summary.h5
 ```
 
-Python callers can use `generate_qc`, `analyze_voltage_summary`, `detect_spikes`, `detect_steps`, and `robust_noise_sigma` directly. `QCConfig` exposes candidate thresholds and time windows.
+Python callers can use `generate_qc`, `analyze_voltage_summary`, `measure_windows`, `select_representative_windows`, and `build_quality_control` directly. `QCConfig` exposes candidate thresholds and representative-window settings.
 
 The input reader accepts both the repository's ROI-major temporal arrays and GIAnT-style time-major arrays. It reads HDF5 lazily by ROI and never changes the source file.
 
 ## Artifacts
 
-- `global_summary.png`: ROI masks, full-session polarity-corrected traces with motion spans, and candidate counts.
-- `trials/PathN_trial_NNN_summary.png`: normalized raw fluorescence relative to F0, polarity-corrected `dff`, candidate markers, and motion censoring.
+- `quality_control.json`: AIND-schema-compliant measurements, selected windows, figure references, configuration, and Pending human-review status.
+- `global_summary.png`: ROI masks, full-session polarity-corrected traces, selected-window overlays, headline measurements, motion spans, and candidate counts.
+- `windows/PathN_best.png`: up to five lowest-artifact one-minute examples.
+- `windows/PathN_worst.png`: up to five highest-artifact one-minute examples.
+- `windows/PathN_typical.png`: up to five examples nearest the session's typical artifact profile.
+- `signal_quality/PathN_signal_quality.png`: per-ROI validity, point noise, dynamic-range/noise, and candidate-event SNR.
 - `events/spike_candidates.png`: strongest positive-going excursion waveforms.
 - `events/step_candidates.png`: strongest sustained level-change waveforms.
 - `roi_concordance.png`: exploratory all-ROI correlation matrices when a path has multiple ROIs.
-- `metrics/paths.csv`: path dimensions, rates, and motion burden.
-- `metrics/roi_metrics.csv`: validity, brightness, drift, noise, variability, and repeated-extreme metrics.
-- `metrics/trial_metrics.csv`: the same signal metrics plus candidate counts per trial and ROI.
-- `metrics/spike_candidates.csv`: path- and trial-relative sample/time coordinates, amplitude, prominence, SNR, width, trial identity, and motion proximity.
-- `metrics/step_candidates.csv`: path- and trial-relative sample/time coordinates, magnitude, direction, SNR, trial identity, and motion proximity.
-- `metrics/roi_concordance.csv`: pairwise Pearson correlation for exploratory ROI comparison.
-- `metrics/qc_parameters.csv`: the exact settings used to generate the artifacts.
+- `trials/PathN_trial_NNN_summary.png`: optional legacy per-trial figures, generated only when `--max-trials` is specified.
+
+No CSV or PDF artifacts are emitted. All retained numeric measurements are stored in `quality_control.json`.
+
+## Representative windows
+
+By default, QC measures overlapping 60-second windows every 30 seconds. Window measurements include valid-data and motion fractions, robust point noise, dF/F dynamic range, F0 drift, repeated extrema, candidate-step rate, and candidate-event SNR. Selection is relative to the session rather than based on unvalidated universal thresholds.
+
+Best windows have the lowest combined artifact burden. Worst windows emphasize both average burden and a severe single failure so motion, noise, or drift is not diluted by otherwise normal measurements. Typical windows are nearest the multivariate center of the session. Selections do not overlap and include human-readable reasons in the JSON and figure titles. Short recordings use the complete available duration.
 
 ## Definitions
 
@@ -46,6 +53,6 @@ QC validates temporal array dimensions against ROI metadata and summed trial len
 
 ## Interpretation
 
-The tables are descriptive. No detected spikes can mean a quiet neuron, an insensitive recording, or a poor trace. Candidate events require waveform review. Sudden steps can reflect motion-correction failure or membrane instability, while slower fluorescence drift can also reflect bleaching or illumination changes.
+The measurements are descriptive and carry `Pending` status for human review. No detected spikes can mean a quiet neuron, an insensitive recording, or a poor trace. Candidate events require waveform review. Sudden steps can reflect motion-correction failure or membrane instability, while slower fluorescence drift can also reflect bleaching or illumination changes.
 
 Same-neuron agreement requires an external annotation mapping ROIs to cells. The unannotated all-ROI correlation table is exploratory and must not be used to infer cell identity.

@@ -7,6 +7,7 @@ normalization = pytest.importorskip(
     "voltex.source_extraction.compute_voltage_dff"
 )
 compute_voltage_dff = normalization.compute_voltage_dff
+resolve_polarity = normalization.resolve_polarity
 
 
 def assert_code(exc: BaseException, code: str) -> None:
@@ -14,78 +15,81 @@ def assert_code(exc: BaseException, code: str) -> None:
 
 
 class TestComputeVoltageDFF:
-    def test_auto_asap8_uses_increasing_formula(self) -> None:
+    @pytest.mark.parametrize(
+        ("indicator", "expected"),
+        [
+            ("ASAP7", -1),
+            ("ASAP7b", -1),
+            ("ASAP7y", -1),
+            ("ASAP8", 1),
+            ("ASAP8e", 1),
+            ("ASAP7-future-variant", -1),
+            ("ASAP8-future-variant", 1),
+            (" asap8E ", 1),
+        ],
+    )
+    def test_resolves_known_indicator_polarity(self, indicator: str, expected: int) -> None:
+        assert resolve_polarity(indicator) == expected
+
+    def test_explicit_polarity_supports_unknown_indicator(self) -> None:
+        assert resolve_polarity("unknown", -1) == -1
+
+    def test_explicit_polarity_must_agree_with_known_indicator(self) -> None:
+        with pytest.raises(Exception) as caught:
+            resolve_polarity("ASAP7", 1)
+        assert_code(caught.value, "Voltage:PolarityMismatch")
+
+    @pytest.mark.parametrize("polarity", [0, 2, -2, True, "1"])
+    def test_explicit_polarity_must_be_numeric_one_or_negative_one(self, polarity: object) -> None:
+        with pytest.raises(Exception) as caught:
+            resolve_polarity("unknown", polarity)
+        assert_code(caught.value, "Voltage:InvalidPolarity")
+
+    @pytest.mark.parametrize("indicator", ["unknown", "", "indicator-ASAP7"])
+    def test_unknown_or_ambiguous_indicator_requires_polarity(self, indicator: str) -> None:
+        with pytest.raises(Exception) as caught:
+            resolve_polarity(indicator)
+        assert_code(caught.value, "Voltage:UnknownIndicatorPolarity")
+
+    def test_asap8_uses_positive_polarity_formula(self) -> None:
         dff, meta = compute_voltage_dff(
             np.array([100, 110, 90], dtype=np.float32),
             np.full(3, 100, dtype=np.float32),
             "ASAP8",
-            "auto",
-            "single",
         )
         np.testing.assert_allclose(dff, [0, 0.1, -0.1], atol=1e-6, rtol=0)
         assert meta == {
             "indicator_name": "ASAP8",
-            "indicator_direction_requested": "auto",
-            "indicator_direction_resolved": "increases",
-            "direction_source": "indicator_name",
-            "dff_sign": 1,
+            "polarity": 1,
             "formula": "dff = (F - F0) / F0",
         }
 
-    def test_auto_asap7_uses_decreasing_formula(self) -> None:
+    def test_asap7_uses_negative_polarity_formula(self) -> None:
         dff, meta = compute_voltage_dff(
             np.array([100, 90, 110], dtype=np.float32),
             np.full(3, 100, dtype=np.float32),
             "AsAp7y",
-            "auto",
-            "single",
         )
         np.testing.assert_allclose(dff, [0, 0.1, -0.1], atol=1e-6, rtol=0)
-        assert meta["indicator_direction_resolved"] == "decreases"
-        assert meta["direction_source"] == "indicator_name"
-        assert meta["dff_sign"] == -1
+        assert meta["polarity"] == -1
         assert meta["formula"] == "dff = (F0 - F) / F0"
 
-    @pytest.mark.parametrize("alias", ["increases", "increase", "standard", "positive", "brightens"])
-    def test_explicit_increasing_aliases(self, alias: str) -> None:
-        dff, meta = compute_voltage_dff(np.float32(12), np.float32(10), "unknown", alias, "single")
+    @pytest.mark.parametrize(("polarity", "raw"), [(1, 12), (-1, 8)])
+    def test_explicit_polarity_for_unknown_indicator(
+        self, polarity: int, raw: int
+    ) -> None:
+        dff, meta = compute_voltage_dff(
+            np.float32(raw), np.float32(10), "unknown", polarity
+        )
         np.testing.assert_allclose(dff, np.float32(0.2), atol=1e-6, rtol=0)
-        assert meta["indicator_direction_resolved"] == "increases"
-        assert meta["direction_source"] == "explicit"
-        assert meta["indicator_direction_requested"] == alias
-
-    @pytest.mark.parametrize(
-        "alias", ["decreases", "decrease", "inverted", "negative", "quenched", "quenching", " DECREASE "]
-    )
-    def test_explicit_decreasing_aliases_and_normalization(self, alias: str) -> None:
-        dff, meta = compute_voltage_dff(np.float32(8), np.float32(10), "unknown", alias, "single")
-        np.testing.assert_allclose(dff, np.float32(0.2), atol=1e-6, rtol=0)
-        assert meta["indicator_direction_resolved"] == "decreases"
-        assert meta["direction_source"] == "explicit"
-
-    def test_explicit_direction_overrides_indicator_name(self) -> None:
-        dff, meta = compute_voltage_dff(np.float32(12), np.float32(10), "ASAP7", "increases", "single")
-        np.testing.assert_allclose(dff, np.float32(0.2), atol=1e-6, rtol=0)
-        assert meta["direction_source"] == "explicit"
-
-    def test_direction_trims_whitespace_and_ignores_case(self) -> None:
-        requested = " PoSiTiVe "
-        _, meta = compute_voltage_dff(np.float32(12), np.float32(10), "unknown", requested, "single")
-        assert meta["indicator_direction_requested"] == requested
-        assert meta["indicator_direction_resolved"] == "increases"
-
-    @pytest.mark.parametrize("direction", ["posi-tive", "quench ing"])
-    def test_embedded_hyphens_and_spaces_are_invalid(self, direction: str) -> None:
-        with pytest.raises(Exception) as caught:
-            compute_voltage_dff(np.float32(1), np.float32(1), "unknown", direction, "single")
-        assert_code(caught.value, "computeVoltageDFF:InvalidDirection")
+        assert meta["polarity"] == polarity
 
     def test_bad_baselines_use_median_absolute_raw_fallback(self) -> None:
         dff, _ = compute_voltage_dff(
             np.array([2, 4, 6], dtype=np.float32),
             np.array([0, np.nan, np.inf], dtype=np.float32),
             "unknown",
-            "increases",
+            1,
             "single",
         )
         np.testing.assert_allclose(dff, [-0.5, 0, 0.5], atol=1e-6, rtol=0)
@@ -95,7 +99,7 @@ class TestComputeVoltageDFF:
             np.zeros(2, dtype=np.float32),
             np.array([0, np.nan], dtype=np.float32),
             "unknown",
-            "increases",
+            1,
             "single",
         )
         np.testing.assert_array_equal(dff, np.full(2, -1, dtype=np.float32))
@@ -105,7 +109,7 @@ class TestComputeVoltageDFF:
             np.array([-12, -8], dtype=np.float32),
             np.array([-10, -10], dtype=np.float32),
             "unknown",
-            "increases",
+            1,
             "single",
         )
         np.testing.assert_allclose(dff, [0.2, -0.2], atol=1e-6, rtol=0)
@@ -115,7 +119,7 @@ class TestComputeVoltageDFF:
             np.array([10, np.nan, 12], dtype=np.float32),
             np.full(3, 10, dtype=np.float32),
             "unknown",
-            "increases",
+            1,
             "single",
         )
         np.testing.assert_allclose(dff[[0, 2]], [0, 0.2], atol=1e-6, rtol=0)
@@ -124,7 +128,9 @@ class TestComputeVoltageDFF:
     def test_output_preserves_multidimensional_shape(self) -> None:
         raw = np.arange(1, 25, dtype=np.float32).reshape((2, 3, 4))
         expected = (raw - np.float32(10)) / np.float32(10)
-        dff, _ = compute_voltage_dff(raw, np.full(raw.shape, 10, dtype=np.float32), "unknown", "increases", "single")
+        dff, _ = compute_voltage_dff(
+            raw, np.full(raw.shape, 10, dtype=np.float32), "unknown", 1, "single"
+        )
         assert dff.shape == (2, 3, 4)
         np.testing.assert_allclose(dff, expected, atol=1e-6, rtol=0)
 
@@ -136,7 +142,7 @@ class TestComputeVoltageDFF:
             np.array([10, 12], dtype=np.uint16),
             np.array([10, 10], dtype=np.float64),
             "unknown",
-            "increases",
+            1,
             precision,
         )
         assert dff.dtype == dtype
@@ -144,22 +150,21 @@ class TestComputeVoltageDFF:
 
     def test_empty_inputs_return_empty_with_metadata(self) -> None:
         dff, meta = compute_voltage_dff(
-            np.empty(0, dtype=np.float32), np.empty(0, dtype=np.float32), "ASAP8", "increases", "double"
+            np.empty(0, dtype=np.float32),
+            np.empty(0, dtype=np.float32),
+            "ASAP8",
+            None,
+            "double",
         )
         assert dff.shape == (0,)
         assert dff.dtype == np.float64
         assert meta["indicator_name"] == "ASAP8"
-        assert meta["indicator_direction_requested"] == "increases"
-        assert meta["dff_sign"] == 1
+        assert meta["polarity"] == 1
 
-    def test_optional_arguments_default_before_direction_resolution(self) -> None:
+    def test_unknown_indicator_requires_polarity(self) -> None:
         with pytest.raises(Exception) as caught:
             compute_voltage_dff(np.float32(1), np.float32(1))
-        assert_code(caught.value, "computeVoltageDFF:UnknownIndicatorDirection")
-        dff, meta = compute_voltage_dff(np.float32(2), np.float32(1), "ASAP8", None, None)
-        assert np.asarray(dff).dtype == np.float32
-        np.testing.assert_allclose(dff, np.float32(1), atol=1e-6, rtol=0)
-        assert meta["indicator_direction_requested"] == "auto"
+        assert_code(caught.value, "Voltage:UnknownIndicatorPolarity")
 
     @pytest.mark.parametrize(
         ("raw", "f0"),
@@ -171,40 +176,23 @@ class TestComputeVoltageDFF:
     )
     def test_size_mismatch_error(self, raw: np.ndarray, f0: np.ndarray) -> None:
         with pytest.raises(Exception) as caught:
-            compute_voltage_dff(raw, f0, "ASAP8", "auto", "single")
+            compute_voltage_dff(raw, f0, "ASAP8")
         assert_code(caught.value, "computeVoltageDFF:SizeMismatch")
-
-    def test_unknown_auto_direction_error(self) -> None:
-        with pytest.raises(Exception) as caught:
-            compute_voltage_dff(np.float32(1), np.float32(1), "unknown", "auto", "single")
-        assert_code(caught.value, "computeVoltageDFF:UnknownIndicatorDirection")
-
-    @pytest.mark.parametrize("direction", ["sideways", "increasing"])
-    def test_invalid_direction_error(self, direction: str) -> None:
-        with pytest.raises(Exception) as caught:
-            compute_voltage_dff(np.float32(1), np.float32(1), "unknown", direction, "single")
-        assert_code(caught.value, "computeVoltageDFF:InvalidDirection")
-
-    def test_auto_prefers_asap8_when_name_contains_both_families(self) -> None:
-        dff, meta = compute_voltage_dff(np.float32(12), np.float32(10), "ASAP7-ASAP8", "auto", "single")
-        np.testing.assert_allclose(dff, np.float32(0.2), atol=1e-6, rtol=0)
-        assert meta["indicator_direction_resolved"] == "increases"
 
 
 class TestComputeVoltageDFFRegression:
     @pytest.mark.parametrize(
-        ("raw", "indicator", "expected_sign"),
+        ("raw", "indicator", "expected_polarity"),
         [
             (np.array([100, 110, 90], dtype=np.float32), "ASAP8", 1),
             (np.array([100, 90, 110], dtype=np.float32), "ASAP7y", -1),
         ],
     )
-    def test_asap_regressions(self, raw: np.ndarray, indicator: str, expected_sign: int) -> None:
-        dff, meta = compute_voltage_dff(raw, np.full(3, 100, dtype=np.float32), indicator, "auto", "single")
+    def test_asap_regressions(
+        self, raw: np.ndarray, indicator: str, expected_polarity: int
+    ) -> None:
+        dff, meta = compute_voltage_dff(
+            raw, np.full(3, 100, dtype=np.float32), indicator
+        )
         np.testing.assert_allclose(dff, [0, 0.1, -0.1], atol=1e-6, rtol=0)
-        assert meta["dff_sign"] == expected_sign
-
-    def test_unknown_auto_fails(self) -> None:
-        with pytest.raises(Exception) as caught:
-            compute_voltage_dff(np.float32(1), np.float32(1), "unknown", "auto", "single")
-        assert_code(caught.value, "computeVoltageDFF:UnknownIndicatorDirection")
+        assert meta["polarity"] == expected_polarity

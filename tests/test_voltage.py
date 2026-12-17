@@ -115,7 +115,7 @@ def params(output_dir: Path, **overrides: object) -> dict[str, object]:
         "use_parallel": False,
         "precision": "single",
         "indicator_name": "test",
-        "indicator_direction": "increases",
+        "polarity": 1,
         "f0_method": "static",
         "f0_percentile": 50,
         "h5_chunk_samples": 16,
@@ -219,8 +219,11 @@ class TestVoltage:
         assert output_path.is_file()
 
         with h5py.File(output_path, "r") as handle:
-            assert text(handle, "/format_version") == "0.2.3"
-            assert FORMAT_VERSION == "0.2.3"
+            assert text(handle, "/format_version") == "0.2.5"
+            assert FORMAT_VERSION == "0.2.5"
+            assert scalar(handle, "/polarity") == 1
+            assert scalar(handle, "/params/polarity") == 1
+            assert "/params/indicator_direction" not in handle
             assert scalar(handle, "/Path1/sample_rate_hz") == 1000
             np.testing.assert_array_equal(handle["/Path1/frame_info/trial_num_frames"][...].ravel(), [8])
             np.testing.assert_array_equal(handle["/Path1/frame_info/frame_line_idxs"][...].ravel(), np.arange(1, 9))
@@ -242,14 +245,42 @@ class TestVoltage:
             np.testing.assert_allclose(f0, np.full_like(f0, np.median(raw)), atol=1e-5, rtol=0)
             np.testing.assert_allclose(dff, (raw - f0) / f0, atol=1e-5, rtol=0)
             attrs = handle["/Path1/sources/temporal/dff"].attrs
-            direction = attrs["indicator_direction"]
-            convention = attrs["sign_convention"]
-            if isinstance(direction, bytes):
-                direction = direction.decode()
-            if isinstance(convention, bytes):
-                convention = convention.decode()
-            assert direction == "increases"
-            assert convention == "Positive dff corresponds to positive membrane-voltage deflection."
+            assert attrs["polarity"] == 1
+            assert "indicator_direction" not in attrs
+            assert "sign_convention" not in attrs
+
+    def test_unknown_indicator_without_polarity_fails_before_output_creation(
+        self, tmp_path: Path, write_int16
+    ) -> None:
+        work_dir = tmp_path / "work"
+        output_dir = tmp_path / "output"
+        work_dir.mkdir()
+        trial_table_path = write_trial_table(work_dir, "source.dat", 1, 4)
+        write_int16(str(work_dir / "source.dat"), np.arange(20, 36, dtype=np.int16))
+
+        with pytest.raises(Exception) as caught:
+            voltage(trial_table_path, params(output_dir, polarity=None))
+
+        assert_error_code(caught.value, "Voltage:UnknownIndicatorPolarity")
+        assert not output_dir.exists()
+
+    def test_explicit_polarity_must_agree_with_known_indicator(
+        self, tmp_path: Path, write_int16
+    ) -> None:
+        work_dir = tmp_path / "work"
+        output_dir = tmp_path / "output"
+        work_dir.mkdir()
+        trial_table_path = write_trial_table(work_dir, "source.dat", 1, 4)
+        write_int16(str(work_dir / "source.dat"), np.arange(20, 36, dtype=np.int16))
+
+        with pytest.raises(Exception) as caught:
+            voltage(
+                trial_table_path,
+                params(output_dir, indicator_name="ASAP7", polarity=1),
+            )
+
+        assert_error_code(caught.value, "Voltage:PolarityMismatch")
+        assert not output_dir.exists()
 
     def test_directory_input_resolves_trial_table(self, tmp_path: Path, write_int16) -> None:
         work_dir = tmp_path / "work"
@@ -383,15 +414,15 @@ class TestMotionCensorSource:
             ({"motion_censor_enable": False, "indicator_name": "ASAP8"}, "none"),
             ({"indicator_name": "ASAP7"}, "tracking_error"),
             ({"indicator_name": "ASAP8"}, "rec_neg_err"),
-            ({"indicator_name": "x", "indicator_direction": "decreases"}, "tracking_error"),
-            ({"indicator_name": "x", "indicator_direction": "increases"}, "rec_neg_err"),
+            ({"indicator_name": "x", "polarity": -1}, "tracking_error"),
+            ({"indicator_name": "x", "polarity": 1}, "rec_neg_err"),
             ({"indicator_name": "ASAP7", "motion_censor_source": "rec_neg_err"}, "rec_neg_err"),
             ({"indicator_name": "ASAP8", "motion_censor_source": "tracking_error"}, "tracking_error"),
             ({"indicator_name": "ASAP7", "motion_censor_source": "online"}, "online"),
         ],
     )
     def test_source_follows_the_indicator_unless_set(self, tmp_path: Path, overrides, expected) -> None:
-        values = {"motion_censor_enable": True, "indicator_direction": "auto", **overrides}
+        values = {"motion_censor_enable": True, "polarity": None, **overrides}
         resolved = voltage_module.set_params("Voltage", params(tmp_path, **values))
 
         assert voltage_module.resolve_motion_censor_source(resolved) == expected
@@ -433,7 +464,7 @@ class TestMotionCensorSource:
     def _run(self, tmp_path: Path, work_dir: Path, **overrides: object) -> h5py.File:
         values = {
             "indicator_name": "ASAP8",
-            "indicator_direction": "auto",
+            "polarity": None,
             "motion_censor_enable": True,
             "motion_median_window_s": 0.05,
             "motion_max_frac_censored": 1,

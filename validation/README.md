@@ -8,6 +8,7 @@ The validator can:
 - compare output organization with the established GIAnT contract;
 - verify ROI, trial, epoch, and sample accounting;
 - check internal `raw_f`, `f0`, and `dff` consistency;
+- verify the required root `polarity` is `1` or `-1`;
 - compare against existing benchmark traces and summaries;
 - optionally compare F0 against `vip-slap2-analysis`;
 - export compact native-rate snippets for external inspection.

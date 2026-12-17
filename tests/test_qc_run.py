@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-import csv
 from pathlib import Path
 
+from aind_data_schema.core.quality_control import QualityControl, Status
 import h5py
 import numpy as np
 
@@ -36,26 +36,42 @@ def test_generate_qc_writes_portable_metrics_and_plot_hierarchy(tmp_path: Path) 
     output = tmp_path / "qc"
     write_summary(source)
 
-    result = generate_qc(tmp_path, output)
+    result = generate_qc(
+        tmp_path,
+        output,
+        config=QCConfig(
+            window_duration_s=0.5,
+            window_stride_s=0.5,
+            windows_per_category=1,
+        ),
+    )
 
     assert Path(result["source"]) == source
     assert (output / "global_summary.png").stat().st_size > 1_000
-    assert (output / "trials" / "Path1_trial_001_summary.png").stat().st_size > 1_000
-    assert (output / "trials" / "Path1_trial_002_summary.png").stat().st_size > 1_000
+    assert not (output / "trials").exists()
+    assert (output / "windows" / "Path1_best.png").stat().st_size > 1_000
+    assert (output / "windows" / "Path1_worst.png").stat().st_size > 1_000
+    assert (output / "windows" / "Path1_typical.png").stat().st_size > 1_000
+    assert (output / "signal_quality" / "Path1_signal_quality.png").stat().st_size > 1_000
     assert (output / "events" / "spike_candidates.png").stat().st_size > 1_000
-    assert (output / "metrics" / "qc_parameters.csv").is_file()
-    assert (output / "metrics" / "step_candidates.csv").read_text(encoding="utf-8").startswith(
-        "path,roi,trial,epoch,sample_in_path,time_in_path_s,sample_in_trial,time_in_trial_s"
+    assert not list(output.rglob("*.csv"))
+    quality_control = QualityControl.model_validate_json(
+        (output / "quality_control.json").read_text(encoding="utf-8")
     )
-    with (output / "metrics" / "roi_metrics.csv").open(newline="", encoding="utf-8") as stream:
-        rows = list(csv.DictReader(stream))
-    assert len(rows) == 1
-    assert rows[0]["path"] == "Path1"
+    assert quality_control.metrics
+    assert all(metric.status.status == Status.PENDING for metric in quality_control.metrics)
+    references = [metric.reference for metric in quality_control.metrics if metric.reference]
+    assert "global_summary.png" in references
+    assert "windows/Path1_best.png" in references
+    assert all((output / reference).is_file() for reference in references)
+    assert all((output / reference).suffix == ".png" for reference in references)
 
     generate_qc(
         tmp_path,
         output,
         config=QCConfig(spike_threshold_sigma=1_000.0, step_threshold_sigma=1_000.0),
+        max_trials=1,
     )
 
     assert not (output / "events" / "spike_candidates.png").exists()
+    assert (output / "trials" / "Path1_trial_001_summary.png").is_file()

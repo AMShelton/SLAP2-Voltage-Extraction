@@ -2,7 +2,7 @@
 
 from .compute_motion_censor import compute_motion_censor
 from .compute_source_motion_mask import compute_source_motion_mask
-from .compute_voltage_dff import compute_voltage_dff
+from .compute_voltage_dff import compute_voltage_dff, resolve_polarity
 from .compute_voltage_f0 import compute_voltage_f0
 from .expand_motion_mask_to_lines import expand_motion_mask_to_lines
 from .motion_censor_defaults import motion_censor_defaults
@@ -17,6 +17,7 @@ __all__ = [
     "compute_motion_censor",
     "compute_source_motion_mask",
     "compute_voltage_dff",
+    "resolve_polarity",
     "compute_voltage_f0",
     "expand_motion_mask_to_lines",
     "motion_censor_defaults",

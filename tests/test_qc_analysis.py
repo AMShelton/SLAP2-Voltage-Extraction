@@ -30,6 +30,7 @@ def write_summary(path: Path, *, time_major: bool = False) -> Path:
     profiles[0, 0, 1, 1] = 1
     profiles[1, 0, 2, 3] = 1
     with h5py.File(path, "w") as handle:
+        handle.create_dataset("format_version", data="0.2.5")
         handle.create_dataset("params/indicatorName", data="ASAP7")
         handle.create_dataset("Path1/sample_rate_hz", data=rate)
         handle.create_dataset("Path1/frame_info/trial_num_frames", data=[[2_000], [2_000]])
@@ -68,10 +69,32 @@ def test_analyze_voltage_summary_builds_scientific_qc_tables(tmp_path: Path) -> 
 
     result = analyze_voltage_summary(path)
 
-    assert result["paths"][0]["n_rois"] == 2
+    assert result["summary"] == [
+        {
+            "source": str(path.resolve()),
+            "voltage_summary": "VoltageSummary.h5",
+            "format_version": "0.2.5",
+        }
+    ]
+    path_metrics = result["paths"][0]
+    assert path_metrics["n_rois"] == 2
+    assert path_metrics["duration_s"] == 4.0
+    assert path_metrics["motion_censor_present"] is True
+    assert path_metrics["fraction_nan_dff"] == pytest.approx(0.005)
+    with h5py.File(path, "r") as handle:
+        dff = np.asarray(handle["Path1/sources/temporal/dff"][()])
+    assert np.isclose(path_metrics["dff_median"], np.nanmedian(dff))
+    assert np.isclose(
+        path_metrics["dff_std_median_across_rois"],
+        np.nanmedian(np.nanstd(dff[:, 0, :], axis=1)),
+    )
+    assert np.isclose(path_metrics["f0_median"], 90.0)
     assert len(result["roi_metrics"]) == 2
     assert len(result["trial_metrics"]) == 4
     assert len(result["roi_concordance"]) == 1
+    assert len(result["window_metrics"]) == 1
+    assert result["selected_windows"][0]["category"] == "typical"
+    assert result["selected_windows"][0]["duration_s"] == 4.0
     assert any(row["roi"] == 1 and row["trial"] == 1 for row in result["spike_candidates"])
     assert any(row["roi"] == 2 and row["trial"] == 2 for row in result["step_candidates"])
     assert all(row["near_motion"] is False for row in result["spike_candidates"])
@@ -125,7 +148,10 @@ def test_voltage_summary_rejects_ambiguous_temporal_layout(tmp_path: Path) -> No
         ("spike_min_distance_s", -0.001),
         ("step_window_s", float("nan")),
         ("motion_edge_s", -1.0),
+        ("window_duration_s", 0.0),
+        ("window_stride_s", -1.0),
         ("concordance_max_samples", 1),
+        ("windows_per_category", 0),
     ],
 )
 def test_qc_config_rejects_invalid_values(name: str, value: float) -> None:
