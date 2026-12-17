@@ -10,6 +10,7 @@ import numpy as np
 
 from .io import VoltageSummary
 from .metrics import detect_spikes, detect_steps, robust_noise_sigma
+from .windows import measure_windows, select_representative_windows
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,9 @@ class QCConfig:
     step_min_separation_s: float = 0.25
     motion_edge_s: float = 0.025
     concordance_max_samples: int = 100_000
+    window_duration_s: float = 60.0
+    window_stride_s: float = 30.0
+    windows_per_category: int = 5
 
     def __post_init__(self) -> None:
         for name in (
@@ -34,12 +38,16 @@ class QCConfig:
             "step_window_s",
             "step_min_separation_s",
             "motion_edge_s",
+            "window_duration_s",
+            "window_stride_s",
         ):
             value = float(getattr(self, name))
             if not np.isfinite(value) or value <= 0:
                 raise ValueError(f"{name} must be positive and finite")
         if not isinstance(self.concordance_max_samples, int) or self.concordance_max_samples < 2:
             raise ValueError("concordance_max_samples must be an integer of at least 2")
+        if not isinstance(self.windows_per_category, int) or self.windows_per_category < 1:
+            raise ValueError("windows_per_category must be a positive integer")
 
 
 def _fraction(mask: np.ndarray) -> float:
@@ -127,15 +135,25 @@ def analyze_voltage_summary(
     result: dict[str, Any] = {
         "source": str(Path(path).expanduser().resolve()),
         "config": options,
+        "summary": [],
         "paths": [],
         "roi_metrics": [],
         "trial_metrics": [],
         "spike_candidates": [],
         "step_candidates": [],
         "roi_concordance": [],
+        "window_metrics": [],
+        "selected_windows": [],
     }
     with VoltageSummary(path) as summary:
         result["source"] = str(summary.path)
+        result["summary"].append(
+            {
+                "source": str(summary.path),
+                "voltage_summary": summary.path.name,
+                "format_version": summary.format_version,
+            }
+        )
         for path_name in summary.paths:
             rate = summary.sample_rate_hz(path_name)
             slices = summary.trial_slices(path_name)
@@ -145,21 +163,38 @@ def analyze_voltage_summary(
             motion_radius = int(np.ceil(options.motion_edge_s * rate))
             source_indices = summary.source_roi_indices(path_name)
             pixel_counts = summary.roi_pixel_counts(path_name)
-            result["paths"].append(
-                {
-                    "path": path_name,
-                    "sample_rate_hz": rate,
-                    "n_rois": n_rois,
-                    "n_trials": len(slices),
-                    "n_samples": int(sum(item.stop - item.start for item in slices)),
-                    "motion_censored_fraction": _fraction(motion),
-                }
-            )
+            n_samples = int(sum(item.stop - item.start for item in slices))
+            path_metrics = {
+                "path": path_name,
+                "sample_rate_hz": rate,
+                "n_rois": n_rois,
+                "n_trials": len(slices),
+                "n_samples": n_samples,
+                "duration_s": n_samples / rate,
+                "motion_censor_present": summary.has_motion_censor(path_name),
+                "motion_censored_fraction": _fraction(motion),
+            }
+            result["paths"].append(path_metrics)
             concordance_traces = []
+            path_dff = []
+            path_f0 = []
+            path_dff_traces = []
+            path_f0_traces = []
+            dff_standard_deviations = []
             for roi in range(n_rois):
                 raw = summary.trace(path_name, "raw_f", roi)
                 f0 = summary.trace(path_name, "f0", roi)
                 dff = summary.trace(path_name, "dff", roi)
+                path_dff.append(dff[np.isfinite(dff)])
+                path_f0.append(f0[np.isfinite(f0)])
+                path_dff_traces.append(dff)
+                path_f0_traces.append(f0)
+                finite_dff = dff[np.isfinite(dff)]
+                noise_sigma = robust_noise_sigma(dff)
+                robust_std = _finite_stat(dff, "std")
+                dff_standard_deviations.append(
+                    float(np.std(finite_dff)) if finite_dff.size else float("nan")
+                )
                 derived_finite = np.isfinite(f0) & np.isfinite(dff)
                 result["roi_metrics"].append(
                     {
@@ -176,8 +211,15 @@ def analyze_voltage_summary(
                         "raw_drift_fraction": _drift_fraction(raw),
                         "f0_median": _finite_stat(f0, "median"),
                         "f0_drift_fraction": _drift_fraction(f0),
-                        "dff_noise_sigma": robust_noise_sigma(dff),
-                        "dff_robust_std": _finite_stat(dff, "std"),
+                        "dff_noise_sigma": noise_sigma,
+                        "dff_robust_std": robust_std,
+                        "dynamic_to_noise_ratio": (
+                            robust_std / noise_sigma
+                            if np.isfinite(robust_std)
+                            and np.isfinite(noise_sigma)
+                            and noise_sigma > 0
+                            else float("nan")
+                        ),
                         "raw_repeated_extreme_fraction": _extreme_fraction(raw),
                     }
                 )
@@ -250,6 +292,69 @@ def analyze_voltage_summary(
                             "step_candidate_count": len(steps),
                         }
                     )
+            finite_path_dff = np.concatenate(path_dff) if path_dff else np.array([])
+            finite_path_f0 = np.concatenate(path_f0) if path_f0 else np.array([])
+            path_metrics.update(
+                {
+                    "fraction_nan_dff": 1.0 - finite_path_dff.size / (n_samples * n_rois),
+                    "dff_median": _finite_stat(finite_path_dff, "median"),
+                    "dff_std_median_across_rois": _finite_stat(
+                        np.asarray(dff_standard_deviations), "median"
+                    ),
+                    "f0_median": _finite_stat(finite_path_f0, "median"),
+                }
+            )
+            path_spikes = [
+                row for row in result["spike_candidates"] if row["path"] == path_name
+            ]
+            path_steps = [
+                row for row in result["step_candidates"] if row["path"] == path_name
+            ]
+            for roi_row in (
+                row for row in result["roi_metrics"] if row["path"] == path_name
+            ):
+                event_snrs = np.asarray(
+                    [
+                        row["snr"]
+                        for row in path_spikes
+                        if int(row["roi"]) == int(roi_row["roi"])
+                    ],
+                    dtype=float,
+                )
+                finite_snrs = event_snrs[np.isfinite(event_snrs)]
+                roi_row.update(
+                    {
+                        "candidate_event_count": int(finite_snrs.size),
+                        "candidate_event_snr_median": (
+                            float(np.median(finite_snrs))
+                            if finite_snrs.size
+                            else float("nan")
+                        ),
+                        "candidate_event_snr_p90": (
+                            float(np.percentile(finite_snrs, 90))
+                            if finite_snrs.size
+                            else float("nan")
+                        ),
+                    }
+                )
+            windows = measure_windows(
+                np.stack(path_dff_traces),
+                np.stack(path_f0_traces),
+                motion,
+                rate,
+                path_name=path_name,
+                duration_s=options.window_duration_s,
+                stride_s=options.window_stride_s,
+                spike_candidates=path_spikes,
+                step_candidates=path_steps,
+            )
+            result["window_metrics"].extend(windows)
+            result["selected_windows"].extend(
+                select_representative_windows(
+                    windows,
+                    per_category=options.windows_per_category,
+                )
+            )
             for left in range(n_rois):
                 for right in range(left + 1, n_rois):
                     left_trace = concordance_traces[left]

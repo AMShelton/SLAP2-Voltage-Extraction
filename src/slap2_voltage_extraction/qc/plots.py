@@ -15,6 +15,7 @@ from .io import VoltageSummary
 
 
 COLORS = ("#006d77", "#e29578", "#4d908e", "#bc4749", "#577590", "#f4a261")
+WINDOW_COLORS = {"best": "#2a9d8f", "worst": "#d1495b", "typical": "#577590"}
 
 
 def _display_trace(values: np.ndarray, max_points: int = 20_000) -> tuple[np.ndarray, np.ndarray]:
@@ -88,6 +89,17 @@ def plot_global_summary(
                 color=COLORS[roi % len(COLORS)],
             )
         _motion_spans(trace_axis, motion, rate)
+        selected_windows = [
+            row for row in analysis["selected_windows"] if row["path"] == path_name
+        ]
+        for window in selected_windows:
+            trace_axis.axvspan(
+                float(window["start_time_s"]),
+                float(window["end_time_s"]),
+                color=WINDOW_COLORS[str(window["category"])],
+                alpha=0.07,
+                lw=0,
+            )
         trace_axis.set_title("Polarity-corrected dF/F (robust-scale normalized)")
         trace_axis.set_xlabel("Session time (s)")
         trace_axis.set_ylabel("ROI, vertically offset")
@@ -104,12 +116,166 @@ def plot_global_summary(
         metric_axis.bar(positions - 0.18, spike_counts, width=0.36, label="Positive excursions", color="#006d77")
         metric_axis.bar(positions + 0.18, step_counts, width=0.36, label="Step candidates", color="#e29578")
         metric_axis.set_title("Candidate counts")
+        path_metrics = next(row for row in analysis["paths"] if row["path"] == path_name)
+        metric_axis.set_title(
+            "Candidate counts\n"
+            f"{float(path_metrics['duration_s']) / 60:.1f} min | "
+            f"valid {100 * (1 - float(path_metrics['fraction_nan_dff'])):.1f}% | "
+            f"motion {100 * float(path_metrics['motion_censored_fraction']):.1f}%"
+        )
         metric_axis.set_xlabel("ROI")
         metric_axis.set_ylabel("Count")
         metric_axis.set_xticks(positions)
         metric_axis.set_ylim(0, max(1.0, 1.1 * max(spike_counts + step_counts, default=0)))
         metric_axis.legend(frameon=False)
     figure.suptitle(f"Voltage QC: {summary.path.parent.name}", fontsize=15)
+    figure.tight_layout()
+    destination = Path(output)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(destination, dpi=160, bbox_inches="tight")
+    plt.close(figure)
+    return destination
+
+
+def plot_representative_windows(
+    summary: VoltageSummary,
+    analysis: dict[str, Any],
+    path_name: str,
+    category: str,
+    output: str | Path,
+) -> Path | None:
+    """Plot selected dF/F and F0 windows for direct human comparison."""
+
+    selected = [
+        row
+        for row in analysis["selected_windows"]
+        if row["path"] == path_name and row["category"] == category
+    ]
+    if not selected:
+        return None
+    rate = summary.sample_rate_hz(path_name)
+    n_rois = summary.n_rois(path_name)
+    roi_rows = _metric_rows(analysis, "roi_metrics", path_name)
+    motion = summary.motion_censor(path_name)
+    figure, axes = plt.subplots(
+        len(selected),
+        2,
+        figsize=(16, max(3.0, 2.8 * len(selected))),
+        squeeze=False,
+        gridspec_kw={"width_ratios": [2.2, 1.0]},
+    )
+    for row_index, window in enumerate(selected):
+        start = int(window["start_sample"])
+        stop = int(window["stop_sample"])
+        dff_axis, f0_axis = axes[row_index]
+        for roi in range(n_rois):
+            dff = summary.trace(path_name, "dff", roi)[start:stop]
+            f0 = summary.trace(path_name, "f0", roi)[start:stop]
+            samples, displayed_dff = _display_trace(dff, max_points=5_000)
+            dff_scale = float(roi_rows[roi]["dff_robust_std"])
+            dff_scale = dff_scale if np.isfinite(dff_scale) and dff_scale > 0 else 1.0
+            dff_center = float(np.nanmedian(dff))
+            dff_center = dff_center if np.isfinite(dff_center) else 0.0
+            dff_axis.plot(
+                samples / rate,
+                (displayed_dff - dff_center) / dff_scale + 5.0 * roi,
+                color=COLORS[roi % len(COLORS)],
+                lw=0.55,
+            )
+            samples, displayed_f0 = _display_trace(f0, max_points=5_000)
+            f0_center = float(np.nanmedian(f0))
+            f0_center = f0_center if np.isfinite(f0_center) else 1.0
+            denominator = abs(f0_center) if abs(f0_center) > np.finfo(float).eps else 1.0
+            f0_axis.plot(
+                samples / rate,
+                100.0 * (displayed_f0 - f0_center) / denominator + 8.0 * roi,
+                color=COLORS[roi % len(COLORS)],
+                lw=0.55,
+            )
+        window_motion = motion[start:stop]
+        _motion_spans(dff_axis, window_motion, rate)
+        _motion_spans(f0_axis, window_motion, rate)
+        duration = (stop - start) / rate
+        for axis in (dff_axis, f0_axis):
+            axis.set_xlim(0, duration)
+        dff_axis.set_yticks([5.0 * roi for roi in range(n_rois)], range(1, n_rois + 1))
+        dff_axis.set_ylabel("ROI")
+        f0_axis.set_yticks([8.0 * roi for roi in range(n_rois)], range(1, n_rois + 1))
+        f0_axis.set_ylabel("ROI")
+        dff_axis.set_title(
+            f"{float(window['start_time_s']) / 60:.1f}-{float(window['end_time_s']) / 60:.1f} min | "
+            f"quality {float(window['quality_score']):.2f} | "
+            f"valid {100 * float(window['valid_fraction']):.1f}% | "
+            f"noise {float(window['noise_sigma']):.4g} | "
+            f"F0 drift {100 * float(window['f0_drift_fraction']):.2f}%\n"
+            f"{window['selection_reason']}",
+            fontsize=9,
+            loc="left",
+        )
+        f0_axis.set_title("F0 change from local median (%)", fontsize=9)
+        if row_index == len(selected) - 1:
+            dff_axis.set_xlabel("Time within window (s)")
+            f0_axis.set_xlabel("Time within window (s)")
+    figure.suptitle(
+        f"{path_name}: {category.capitalize()} representative windows | normalized dF/F and F0",
+        fontsize=14,
+        color=WINDOW_COLORS[category],
+    )
+    figure.tight_layout()
+    destination = Path(output)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    figure.savefig(destination, dpi=160, bbox_inches="tight")
+    plt.close(figure)
+    return destination
+
+
+def plot_signal_quality(
+    analysis: dict[str, Any],
+    path_name: str,
+    output: str | Path,
+) -> Path:
+    """Plot interpretable signal-quality measurements for every ROI."""
+
+    rows = _metric_rows(analysis, "roi_metrics", path_name)
+    positions = np.arange(1, len(rows) + 1)
+    figure, axes = plt.subplots(1, 4, figsize=(17, 4.5))
+    valid = [100.0 * float(row["derived_finite_fraction"]) for row in rows]
+    noise = [float(row["dff_noise_sigma"]) for row in rows]
+    dynamic = [float(row["dynamic_to_noise_ratio"]) for row in rows]
+    event_median = [float(row["candidate_event_snr_median"]) for row in rows]
+    event_p90 = [float(row["candidate_event_snr_p90"]) for row in rows]
+
+    valid_bars = axes[0].bar(positions, valid, color="#2a9d8f")
+    axes[0].set_ylim(0, 102)
+    axes[0].set_title("Finite derived signal")
+    axes[0].set_ylabel("Percent")
+    noise_bars = axes[1].bar(positions, noise, color="#d1495b")
+    axes[1].set_title("Point-noise estimate")
+    axes[1].set_ylabel("dF/F")
+    dynamic_bars = axes[2].bar(positions, dynamic, color="#577590")
+    axes[2].set_title("Dynamic range / point noise")
+    axes[2].set_ylabel("Ratio")
+    event_bars = axes[3].bar(positions, event_p90, color="#e9c46a", label="90th percentile")
+    axes[3].scatter(positions, event_median, color="#264653", s=24, label="Median", zorder=3)
+    axes[3].set_title("Candidate-event SNR")
+    axes[3].set_ylabel("SNR")
+    axes[3].legend(frameon=False, fontsize=8)
+    for axis, bars, format_string in (
+        (axes[0], valid_bars, "{:.1f}"),
+        (axes[1], noise_bars, "{:.3g}"),
+        (axes[2], dynamic_bars, "{:.2f}"),
+        (axes[3], event_bars, "{:.1f}"),
+    ):
+        labels = [
+            format_string.format(bar.get_height()) if np.isfinite(bar.get_height()) else "n/a"
+            for bar in bars
+        ]
+        axis.bar_label(bars, labels=labels, fontsize=7, padding=2)
+    for axis in axes:
+        axis.set_xlabel("ROI")
+        axis.set_xticks(positions)
+        axis.grid(axis="y", alpha=0.2)
+    figure.suptitle(f"{path_name}: signal quality by ROI", fontsize=14)
     figure.tight_layout()
     destination = Path(output)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -251,4 +417,11 @@ def plot_concordance(analysis: dict[str, Any], output: str | Path) -> Path | Non
     return destination
 
 
-__all__ = ["plot_candidate_summary", "plot_concordance", "plot_global_summary", "plot_trial_summary"]
+__all__ = [
+    "plot_candidate_summary",
+    "plot_concordance",
+    "plot_global_summary",
+    "plot_representative_windows",
+    "plot_signal_quality",
+    "plot_trial_summary",
+]
